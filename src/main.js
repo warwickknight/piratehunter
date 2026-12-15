@@ -606,30 +606,158 @@ function spawnDamagePopup(wx, wy, wz, text, kind = '') {
   setTimeout(() => el.remove(), 960);
 }
 
+const factionFlagTextures = {};
+
+function getFactionFlagTexture(faction) {
+  if (factionFlagTextures[faction]) return factionFlagTextures[faction];
+
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 80;
+  const ctx = c.getContext('2d');
+
+  if (faction === 'spanish') {
+    // Authentic 1785 Spanish Naval Ensign (Rojigualda: 1:2:1 Red-Gold-Red + offset royal crest)
+    ctx.fillStyle = '#b91818';
+    ctx.fillRect(0, 0, 128, 20);
+    ctx.fillStyle = '#f2be22';
+    ctx.fillRect(0, 20, 128, 40);
+    ctx.fillStyle = '#b91818';
+    ctx.fillRect(0, 60, 128, 20);
+
+    // Offset Royal Spanish Naval Crest (1/3 from hoist)
+    const cx = 42;
+    const cy = 40;
+    // Crown
+    ctx.fillStyle = '#b91818';
+    ctx.fillRect(cx - 8, cy - 15, 16, 5);
+    ctx.fillStyle = '#f8d85c';
+    ctx.fillRect(cx - 9, cy - 11, 18, 3);
+    // Shield (Castile red / Leon white oval)
+    ctx.fillStyle = '#b91818';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 2, 10, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f4f0e4';
+    ctx.beginPath();
+    ctx.ellipse(cx + 3, cy + 2, 5, 8, 0, -Math.PI / 2, Math.PI / 2);
+    ctx.fill();
+    ctx.strokeStyle = '#7a1010';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 2, 10, 11, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    // Authentic 18th-Century British Royal Navy Red Ensign (1707 Union Jack canton)
+    ctx.fillStyle = '#b51b1b';
+    ctx.fillRect(0, 0, 128, 80);
+
+    // Top-hoist Union canton (60x40)
+    const cw = 60;
+    const ch = 40;
+    ctx.fillStyle = '#122c6b';
+    ctx.fillRect(0, 0, cw, ch);
+
+    // White diagonal St. Andrew's saltire
+    ctx.strokeStyle = '#f4f2eb';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(cw, ch);
+    ctx.moveTo(cw, 0);
+    ctx.lineTo(0, ch);
+    ctx.stroke();
+
+    // White fimbriation for St. George's cross
+    ctx.fillStyle = '#f4f2eb';
+    ctx.fillRect(0, ch / 2 - 6, cw, 12);
+    ctx.fillRect(cw / 2 - 6, 0, 12, ch);
+
+    // Crimson St. George's cross
+    ctx.fillStyle = '#c41e1e';
+    ctx.fillRect(0, ch / 2 - 3.5, cw, 7);
+    ctx.fillRect(cw / 2 - 3.5, 0, 7, ch);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  factionFlagTextures[faction] = tex;
+  return tex;
+}
+
+function createWavyEnsignMesh(width, height, faction) {
+  const geo = new THREE.PlaneGeometry(width, height, 4, 2);
+  // Anchor hoist edge at x = 0 so it streams along +Z (aft in Three.js)
+  geo.translate(width * 0.5, 0, 0);
+  geo.rotateY(-Math.PI / 2); // Now width runs along +Z (aft) from 0 to +width!
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const z = pos.getZ(i);
+    const u = z / width;
+    const waveX = Math.sin(u * Math.PI * 1.9) * width * 0.11 * u;
+    const droopY = -(u ** 1.5) * height * 0.14;
+    pos.setX(i, pos.getX(i) + waveX);
+    pos.setY(i, pos.getY(i) + droopY);
+  }
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({
+    map: getFactionFlagTexture(faction),
+    side: THREE.DoubleSide,
+    roughness: 0.78,
+    flatShading: true,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true;
+  mesh.name = 'FactionEnsignCloth';
+  return mesh;
+}
+
 function applyFactionPalette(visual, team) {
   if (team !== 'player' && team !== 'ally') return;
-  if (state.faction !== 'spanish') return;
-  visual.traverse((child) => {
-    if (!child.isMesh) return;
-    const isSail = hasAncestorNamed(child, 'Sails');
-    const isFlag = hasAncestorNamed(child, 'Flag');
-    const mats = Array.isArray(child.material) ? child.material : [child.material];
-    const cloned = mats.map((m) => {
-      if (!m) return m;
-      if (isSail) {
-        const cm = m.clone();
-        cm.color.setHex(0xb8241d);
-        return cm;
+
+  // 1. Apply Spanish Armada sail palette (crimson sails with gold highlights) when Spanish is active
+  if (state.faction === 'spanish') {
+    visual.traverse((child) => {
+      if (!child.isMesh) return;
+      if (hasAncestorNamed(child, 'Sails')) {
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        const cloned = mats.map((m) => {
+          if (!m) return m;
+          const cm = m.clone();
+          cm.color.setHex(0xb8241d);
+          cm.emissive.setHex(0x280604);
+          return cm;
+        });
+        child.material = Array.isArray(child.material) ? cloned : cloned[0];
       }
-      if (isFlag && m.name && m.name.includes('White')) {
-        const cm = m.clone();
-        cm.color.setHex(0xf2be38);
-        return cm;
-      }
-      return m;
     });
-    child.material = Array.isArray(child.material) ? cloned : cloned[0];
-  });
+  }
+
+  // 2. Replace the solid Blender flag cloth with our crisp historical 18th-century British or Spanish Ensign!
+  const flagNode = visual.getObjectByName('Flag');
+  if (flagNode) {
+    // Hide the old plain red/white cloth primitives while keeping the wooden flagstaff & gold finial
+    flagNode.traverse((child) => {
+      if (!child.isMesh || child.name === 'FactionEnsignCloth') return;
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      const isCloth = mats.some((m) => m && m.name && (m.name.includes('Trim_Red') || m.name.includes('Flag_White')));
+      if (isCloth) child.visible = false;
+    });
+    const oldEnsign = flagNode.getObjectByName('FactionEnsignCloth');
+    if (oldEnsign) flagNode.remove(oldEnsign);
+
+    // Size flag proportionally to the ship's flag node
+    const box = new THREE.Box3().setFromObject(flagNode);
+    const sz = box.getSize(new THREE.Vector3());
+    const flagW = THREE.MathUtils.clamp(sz.z * 0.78, 1.45, 2.75);
+    const flagH = flagW * 0.62;
+    const ensign = createWavyEnsignMesh(flagW, flagH, state.faction);
+    // Position along the upper half of the angled stern flagstaff (+Z is aft, +Y is up)
+    ensign.position.set(0, flagH * 1.15, flagW * 0.34);
+    flagNode.add(ensign);
+  }
 }
 
 function hasAncestorNamed(obj, targetName) {
@@ -1640,6 +1768,22 @@ function buildIslands() {
 
     decorGroup.add(lanternCore, lanternHalo, lighthouseBeamPivot);
   }
+
+  // Port Royal Fort Historical Faction Flag (matches British Royal Navy or Spanish Armada!)
+  // Fort flagstaff in Port Royal is at Blender (-11.5, 1.7, 10.9) -> Three.js (-11.5*s, 10.9*s, -1.7*s)
+  const fortFlag = createWavyEnsignMesh(4.4, 2.75, state.faction);
+  fortFlag.position.set(harborX - 11.5 * harborScale, 10.85 * harborScale, harborZ - 1.7 * harborScale);
+  fortFlag.rotation.y = Math.PI * 0.5;
+  decorGroup.add(fortFlag);
+  // Hide the static Blender red flag box on the fort so our animated historical ensign flies cleanly
+  harborMesh.traverse((child) => {
+    if (!child.isMesh) return;
+    const mats = Array.isArray(child.material) ? child.material : [child.material];
+    if (mats.some((m) => m && m.name && m.name.includes('Mat_Flag_Red'))) {
+      child.visible = false;
+    }
+  });
+
   scene.add(decorGroup);
 
   state.harbor = {
@@ -1656,6 +1800,7 @@ function buildIslands() {
     accentRing,
     decorGroup,
     buoys,
+    fortFlag,
     lighthouseBeamPivot,
     ringMat,
     innerDiscMat,
@@ -2917,6 +3062,10 @@ titleStartBtn.addEventListener('click', () => {
   if (state.player) {
     swapPlayerToClass(state.rankIdx, true);
     spawnEscortFleet(state.player.x, state.player.z + 10);
+  }
+  if (state.harbor && state.harbor.fortFlag) {
+    state.harbor.fortFlag.material.map = getFactionFlagTexture(state.faction);
+    state.harbor.fortFlag.material.needsUpdate = true;
   }
   state.running = true;
   showToast(
