@@ -35,7 +35,32 @@ const drydockBtn = document.getElementById('drydock-btn');
 const dawnBtn = document.getElementById('dawn-btn');
 const castoffBtn = document.getElementById('castoff-btn');
 const timeBadgeEl = document.getElementById('time-badge');
+const settingsBtn = document.getElementById('settings-btn');
 const muteBtn = document.getElementById('mute-btn');
+const bossBannerEl = document.getElementById('boss-banner');
+const bossNameEl = document.getElementById('boss-name');
+const bossClassEl = document.getElementById('boss-class');
+const bossHpFillEl = document.getElementById('boss-hp-fill');
+const radarBtn = document.getElementById('radar-btn');
+const mapOverlayEl = document.getElementById('map-overlay');
+const worldMapCanvas = document.getElementById('world-map-canvas');
+const worldMapCtx = worldMapCanvas.getContext('2d');
+const mapCloseBtn = document.getElementById('map-close-btn');
+const settingsOverlayEl = document.getElementById('settings-overlay');
+const setMusicBtn = document.getElementById('set-music-btn');
+const setMusicVal = document.getElementById('set-music-val');
+const setSfxBtn = document.getElementById('set-sfx-btn');
+const setSfxVal = document.getElementById('set-sfx-val');
+const setGfxBtn = document.getElementById('set-gfx-btn');
+const setGfxVal = document.getElementById('set-gfx-val');
+const settingsCloseBtn = document.getElementById('settings-close-btn');
+const upgEscortBtn = document.getElementById('upg-escort');
+const upgEscortSub = document.getElementById('upg-escort-sub');
+const upgEscortCost = document.getElementById('upg-escort-cost');
+const streakPillEl = document.getElementById('streak-pill');
+const statsGridEl = document.getElementById('stats-grid');
+const medalsRowEl = document.getElementById('medals-row');
+const btnStanceHunt = document.getElementById('stance-hunt');
 const shopOverlayEl = document.getElementById('shop-overlay');
 const shopShipHeadingEl = document.getElementById('shop-ship-heading');
 const shopGoldEl = document.getElementById('shop-gold');
@@ -468,6 +493,21 @@ const state = {
   rankIdx: 0,
   faction: 'british', // 'british' | 'spanish'
   upgrades: { hull: 0, cannons: 0, speed: 0 },
+  escortTier: 0, // 0 = Escort Sloops, 1 = Escort Brigs
+  streak: 0,
+  stats: {
+    piratesSunk: 0,
+    bossesSunk: 0,
+    fortsCaptured: 0,
+    crewsRescued: 0,
+    townsSaved: 0,
+    rakingCrits: 0,
+  },
+  settings: {
+    music: true,
+    sfx: true,
+    highGfx: true,
+  },
   shopOpen: false,
   paused: false,
   docked: false,
@@ -510,6 +550,10 @@ function saveCareer() {
         gold: state.gold,
         wave: state.wave,
         upgrades: state.upgrades,
+        escortTier: state.escortTier,
+        streak: state.streak,
+        stats: state.stats,
+        settings: state.settings,
         contractsCompleted: state.contractsCompleted,
         activeContract: state.activeContract,
       })
@@ -538,6 +582,18 @@ function loadCareer() {
     if (Number.isFinite(data.gold)) state.gold = Math.max(0, Math.floor(data.gold));
     if (Number.isFinite(data.wave)) state.wave = Math.max(1, Math.floor(data.wave));
     if (data.faction === 'spanish' || data.faction === 'british') state.faction = data.faction;
+    if (Number.isFinite(data.escortTier)) state.escortTier = data.escortTier >= 1 ? 1 : 0;
+    if (Number.isFinite(data.streak)) state.streak = Math.max(0, Math.floor(data.streak));
+    if (data.stats && typeof data.stats === 'object') {
+      for (const k of Object.keys(state.stats)) {
+        if (Number.isFinite(data.stats[k])) state.stats[k] = Math.max(0, Math.floor(data.stats[k]));
+      }
+    }
+    if (data.settings && typeof data.settings === 'object') {
+      if (typeof data.settings.music === 'boolean') state.settings.music = data.settings.music;
+      if (typeof data.settings.sfx === 'boolean') state.settings.sfx = data.settings.sfx;
+      if (typeof data.settings.highGfx === 'boolean') state.settings.highGfx = data.settings.highGfx;
+    }
     if (data.upgrades && typeof data.upgrades === 'object') {
       const hull = Number.isFinite(data.upgrades.hull) ? Math.floor(data.upgrades.hull) : 0;
       const cannons = Number.isFinite(data.upgrades.cannons) ? Math.floor(data.upgrades.cannons) : 0;
@@ -2228,18 +2284,22 @@ function spawnEscortFleet(baseX, baseZ) {
   state.escorts.forEach((e) => scene.remove(e.root));
   state.escorts = [];
   const count = SHIP_CLASSES[state.rankIdx].escorts;
+  const isBrig = state.escortTier >= 1;
   for (let i = 0; i < count; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     const esc = createShip({
       team: 'ally',
-      modelTemplate: assets.navalSloop,
+      modelTemplate: isBrig ? assets.navalBrig : assets.navalSloop,
       x: baseX + side * (12 + i * 4),
       z: baseZ + 10 + i * 5,
       yaw: 0,
-      maxHp: 95,
-      maxSpeed: 12.6,
-      turnRate: 1.5,
-      scale: 0.82,
+      maxHp: isBrig ? 165 : 95,
+      maxSpeed: isBrig ? 12.2 : 12.6,
+      turnRate: isBrig ? 1.32 : 1.5,
+      scale: isBrig ? 0.84 : 0.82,
+      cannons: isBrig ? 5 : 3,
+      broadsideRange: isBrig ? 38 : 34,
+      radius: isBrig ? 5.2 : 4.2,
     });
     esc.slotIdx = i;
     state.escorts.push(esc);
@@ -2681,6 +2741,7 @@ function updateMissionObjects(dt) {
       sfx.playCoins();
       spawnParticles(r.x, 2.0, r.z, 10, 0x58eb85, 2, 5, 0.45, 0.85, 2.5, 0.4, 0.75);
       spawnDamagePopup(r.x, 5.5, r.z, 'CREW RESCUED!', 'heal');
+      state.stats.crewsRescued += 1;
       const res = recordContractEvent(CONTRACT_TYPES.CREW_RESCUE, 1);
       if (res?.completedNow && state.activeContract) {
         showToast('ALL SURVIVORS ABOARD! RETURN TO PORT ROYAL TO CLAIM!', 3200);
@@ -2771,6 +2832,10 @@ function abandonActiveContract() {
   showToast(`CONTRACT ABANDONED: ${oldTitle}`, 2200);
 }
 
+function getStreakMultiplier() {
+  return Math.min(2.0, 1.0 + state.streak * 0.25);
+}
+
 function claimActiveContract({ silent = false } = {}) {
   if (!state.activeContract || state.activeContract.status !== 'ready_to_claim') return null;
 
@@ -2778,9 +2843,13 @@ function claimActiveContract({ silent = false } = {}) {
   const claimed = state.activeContract;
   state.activeContract = null;
   state.contractsCompleted += 1;
+  state.streak += 1;
+  const mult = getStreakMultiplier();
+  const paidGold = Math.round(claimed.rewardGold * mult);
+  const paidXp = Math.round(claimed.rewardXp * mult);
   state.lastCompletedContractType = claimed.type;
-  state.gold += claimed.rewardGold;
-  state.xp += claimed.rewardXp;
+  state.gold += paidGold;
+  state.xp += paidXp;
   refreshContractBoard();
   saveCareer();
 
@@ -2790,11 +2859,12 @@ function claimActiveContract({ silent = false } = {}) {
       spawnParticles(p.x, 3.2, p.z, 18, 0xffe066, 3, 8, 0.55, 1.15, 2.2, 0.45, 0.9);
     }
     sfx.playShipBell();
+    const streakNote = mult > 1 ? ` (${mult.toFixed(2)}× STREAK!)` : '';
     if (canPromoteNow()) {
-      showToast(`CONTRACT CLAIMED! +${claimed.rewardGold} GOLD • 👑 PROMOTION READY!`, 3500);
+      showToast(`CONTRACT CLAIMED! +${paidGold} GOLD${streakNote} • 👑 PROMOTION READY!`, 3600);
     } else {
       showToast(
-        `CONTRACT CLAIMED: ${claimed.title}! +${claimed.rewardGold} GOLD & +${claimed.rewardXp} XP`,
+        `CONTRACT CLAIMED: ${claimed.title}! +${paidGold} GOLD & +${paidXp} XP${streakNote}`,
         3200
       );
     }
@@ -2802,7 +2872,7 @@ function claimActiveContract({ silent = false } = {}) {
 
   if (state.shopOpen) refreshShopUI();
   updateHUD();
-  return claimed;
+  return { ...claimed, rewardGold: paidGold, rewardXp: paidXp };
 }
 
 function recordContractEvent(eventType, amount = 1) {
@@ -2989,6 +3059,16 @@ function refreshShopUI() {
   upgSpeedCost.textContent = sLv >= MAX_REFIT_LEVEL ? 'MAXED' : `🪙 ${sCost}`;
   upgSpeedBtn.disabled = sLv >= MAX_REFIT_LEVEL || state.gold < sCost;
 
+  if (upgEscortBtn) {
+    const hasEscorts = SHIP_CLASSES[state.rankIdx].escorts > 0;
+    const maxedEscort = state.escortTier >= 1;
+    upgEscortSub.textContent = maxedEscort
+      ? 'Escorts upgraded to 10-Gun Naval Brigs!'
+      : (hasEscorts ? 'Promote AI Escort Sloops → 10-Gun Brigs' : 'Requires Commander Rank (+1 Escort)');
+    upgEscortCost.textContent = maxedEscort ? 'MAXED' : '🪙 450';
+    upgEscortBtn.disabled = !hasEscorts || maxedEscort || state.gold < 450;
+  }
+
   btnStartEscort.disabled = Boolean(state.merchant && state.merchant.alive);
 }
 
@@ -3034,6 +3114,9 @@ function buyUpgrade(type) {
 function openCareerLedger() {
   resetJoystick();
   state.shopOpen = true;
+  if (streakPillEl) {
+    streakPillEl.textContent = `🔥 VOYAGE STREAK: ${state.streak} • ${getStreakMultiplier().toFixed(2)}× CONTRACT REWARDS`;
+  }
   careerListEl.innerHTML = '';
   SHIP_CLASSES.forEach((cls, idx) => {
     const row = document.createElement('div');
@@ -3044,16 +3127,188 @@ function openCareerLedger() {
     row.innerHTML = `
       <div>
         <div class="career-row-title">${cls.rank} • ${cls.name}</div>
-        <div class="career-row-sub">${cls.cannons * 2} Guns • ${cls.maxHp} Hull • ${cls.escorts} Escort${cls.escorts === 1 ? '' : 's'}</div>
+        <div class="career-row-sub">${cls.cannons * 2} Guns${cls.chasers ? ` + ${cls.chasers * 2} Chasers` : ''} • ${cls.maxHp} Hull • ${cls.escorts} Escort${cls.escorts === 1 ? '' : 's'}</div>
       </div>
       <span class="career-badge">${statusText}</span>
     `;
     careerListEl.appendChild(row);
   });
+
+  if (statsGridEl) {
+    const s = state.stats;
+    const items = [
+      [s.piratesSunk, 'PIRATES'],
+      [s.bossesSunk, 'BOSSES'],
+      [s.fortsCaptured, 'FORTS'],
+      [s.crewsRescued, 'RESCUED'],
+      [s.townsSaved, 'TOWNS'],
+      [s.rakingCrits, 'CRITS'],
+    ];
+    statsGridEl.innerHTML = items
+      .map(([v, l]) => `<div class="stat-box"><div class="stat-box-val">${v}</div><div class="stat-box-lbl">${l}</div></div>`)
+      .join('');
+  }
+
+  if (medalsRowEl) {
+    const s = state.stats;
+    const medals = [
+      ['☠ Corsair Scourge', s.piratesSunk >= 10],
+      ['🎯 Master Gunner', s.rakingCrits >= 8],
+      ['🏰 Fort Breaker', s.fortsCaptured >= 1],
+      ['🆘 Sea Savior', s.crewsRescued >= 3 || s.townsSaved >= 1],
+    ];
+    medalsRowEl.innerHTML = medals
+      .map(([label, earned]) => `<span class="medal-chip${earned ? ' earned' : ''}">${label}</span>`)
+      .join('');
+  }
+
   careerOverlayEl.classList.remove('hidden');
   const card = careerOverlayEl.querySelector('.overlay-card');
   if (card) card.scrollTop = 0;
   updateMusicState(0);
+}
+
+function drawWorldMap() {
+  const ctx = worldMapCtx;
+  const w = worldMapCanvas.width;
+  const h = worldMapCanvas.height;
+  const pad = 16;
+  const span = ARENA_RADIUS * 2;
+  const toX = (wx) => pad + ((wx + ARENA_RADIUS) / span) * (w - pad * 2);
+  const toY = (wz) => pad + ((wz + ARENA_RADIUS) / span) * (h - pad * 2);
+
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.strokeStyle = 'rgba(180, 226, 245, 0.14)';
+  ctx.lineWidth = 1;
+  for (let i = 1; i < 6; i++) {
+    const gx = (w / 6) * i;
+    const gy = (h / 6) * i;
+    ctx.beginPath();
+    ctx.moveTo(gx, 0); ctx.lineTo(gx, h);
+    ctx.moveTo(0, gy); ctx.lineTo(w, gy);
+    ctx.stroke();
+  }
+
+  const labeled = new Set();
+  for (const isl of state.islands) {
+    const mx = toX(isl.x);
+    const my = toY(isl.z);
+    const mr = Math.max(2.5, (isl.radius / span) * (w - pad * 2));
+    ctx.fillStyle = '#d9c27e';
+    ctx.beginPath(); ctx.arc(mx, my, mr + 1, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#4ea340';
+    ctx.beginPath(); ctx.arc(mx, my, mr * 0.72, 0, Math.PI * 2); ctx.fill();
+
+    if (!isl.isHarborPart && !labeled.has(isl.name)) {
+      labeled.add(isl.name);
+      ctx.fillStyle = 'rgba(232, 246, 255, 0.72)';
+      ctx.font = 'bold 7px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(isl.name, mx, my + mr + 8);
+    }
+  }
+
+  if (state.harbor) {
+    const hx = toX(state.harbor.dockX);
+    const hy = toY(state.harbor.dockZ);
+    ctx.fillStyle = '#ffe066';
+    ctx.strokeStyle = '#142636';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(hx, hy, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ffe899';
+    ctx.font = 'bold 8px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('PORT ROYAL', hx, hy + 14);
+  }
+
+  for (const town of state.towns) {
+    const tx = toX(town.x), ty = toY(town.z);
+    ctx.fillStyle = town.underAttack ? '#ff8c2b' : '#dff6ff';
+    ctx.strokeStyle = town.underAttack ? '#ff3b30' : '#183c54';
+    ctx.lineWidth = 1.4;
+    ctx.fillRect(tx - 4, ty - 4, 8, 8);
+    ctx.strokeRect(tx - 4, ty - 4, 8, 8);
+  }
+
+  for (const fort of state.forts) {
+    const fx = toX(fort.x), fy = toY(fort.z);
+    ctx.fillStyle = fort.status === 'friendly' ? '#34d96e' : (fort.status === 'capturable' ? '#ffd84d' : '#ff3b30');
+    ctx.strokeStyle = '#141414';
+    ctx.lineWidth = 1.4;
+    ctx.fillRect(fx - 4.5, fy - 4.5, 9, 9);
+    ctx.strokeRect(fx - 4.5, fy - 4.5, 9, 9);
+  }
+
+  for (const r of state.rescueRafts) {
+    const rx = toX(r.x), ry = toY(r.z);
+    ctx.fillStyle = '#58eb85';
+    ctx.beginPath(); ctx.arc(rx, ry, 4, 0, Math.PI * 2); ctx.fill();
+  }
+  for (const b of state.reconBuoys) {
+    const bx = toX(b.x), by = toY(b.z);
+    ctx.fillStyle = '#62e5ff';
+    ctx.fillRect(bx - 3.5, by - 3.5, 7, 7);
+  }
+  if (state.merchant && state.merchant.alive) {
+    const mx = toX(state.merchant.x), my = toY(state.merchant.z);
+    ctx.fillStyle = '#4dc8ff';
+    ctx.strokeStyle = '#fff5c2';
+    ctx.fillRect(mx - 4, my - 4, 8, 8);
+    ctx.strokeRect(mx - 4, my - 4, 8, 8);
+  }
+
+  for (const pir of state.pirates) {
+    if (!pir.alive) continue;
+    const px = toX(pir.x), py = toY(pir.z);
+    ctx.fillStyle = pir.isBoss ? '#ff3326' : '#ff8a5c';
+    ctx.beginPath(); ctx.arc(px, py, pir.isBoss ? 5 : 3.2, 0, Math.PI * 2); ctx.fill();
+    if (pir.isBoss) {
+      ctx.strokeStyle = '#ffe066';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+  }
+
+  if (state.player) {
+    const px = toX(state.player.x), py = toY(state.player.z);
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(-state.player.yaw);
+    ctx.fillStyle = '#fff7cc';
+    ctx.strokeStyle = '#142636';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(0, -7); ctx.lineTo(4.8, 5); ctx.lineTo(0, 2.5); ctx.lineTo(-4.8, 5);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function openWorldMap() {
+  if (!state.running || state.gameOver) return;
+  resetJoystick();
+  state.shopOpen = true;
+  drawWorldMap();
+  mapOverlayEl.classList.remove('hidden');
+}
+
+function applyGraphicsSetting() {
+  const high = state.settings.highGfx;
+  renderer.setPixelRatio(high ? Math.min(window.devicePixelRatio, 2) : 1);
+  renderer.shadowMap.enabled = high;
+  sunLight.castShadow = high;
+  if (setGfxVal) setGfxVal.textContent = high ? 'HIGH' : 'SAVER';
+}
+
+function syncSettingsUI() {
+  if (setMusicVal) setMusicVal.textContent = state.settings.music ? 'ON' : 'OFF';
+  if (setSfxVal) setSfxVal.textContent = state.settings.sfx ? 'ON' : 'OFF';
+  if (setGfxVal) setGfxVal.textContent = state.settings.highGfx ? 'HIGH' : 'SAVER';
+  sfx.setMusicEnabled(state.settings.music);
+  sfx.setSfxEnabled(state.settings.sfx);
+  applyGraphicsSetting();
 }
 
 function startEscortMission() {
@@ -3209,6 +3464,8 @@ function hasOpenOverlay() {
     state.paused ||
     !shopOverlayEl.classList.contains('hidden') ||
     !careerOverlayEl.classList.contains('hidden') ||
+    !mapOverlayEl.classList.contains('hidden') ||
+    !settingsOverlayEl.classList.contains('hidden') ||
     !pauseOverlayEl.classList.contains('hidden') ||
     !overlayEl.classList.contains('hidden')
   );
@@ -3436,6 +3693,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Digit2') triggerSkill('repair');
   if (e.code === 'Digit3') triggerSkill('grapeshot');
   if (e.code === 'Digit4') triggerSkill('chainshot');
+  if (e.code === 'KeyM') openWorldMap();
 });
 window.addEventListener('keyup', (e) => {
   input.keys[e.code] = false;
@@ -3523,22 +3781,69 @@ shopCloseBtn.addEventListener('click', () => {
 upgHullBtn.addEventListener('click', () => buyUpgrade('hull'));
 upgCannonsBtn.addEventListener('click', () => buyUpgrade('cannons'));
 upgSpeedBtn.addEventListener('click', () => buyUpgrade('speed'));
+if (upgEscortBtn) {
+  upgEscortBtn.addEventListener('click', () => {
+    if (state.escortTier >= 1 || SHIP_CLASSES[state.rankIdx].escorts <= 0 || state.gold < 450) return;
+    state.gold -= 450;
+    state.escortTier = 1;
+    saveCareer();
+    sfx.playFanfare();
+    if (state.harbor) spawnEscortFleet(state.harbor.dockX, state.harbor.dockZ - 6);
+    refreshShopUI();
+    updateHUD();
+    showToast('⚓ ESCORT SQUADRON UPGRADED TO 10-GUN BRIGS!', 2600);
+  });
+}
 btnStartEscort.addEventListener('click', () => startEscortMission());
 
-// Fleet Stance Toggle
-btnStanceLine.addEventListener('click', () => {
-  state.stance = 'LINE';
-  btnStanceLine.classList.add('active');
-  btnStanceProtect.classList.remove('active');
-  showToast('FLEET STANCE: LINE AHEAD', 1400);
+radarBtn.addEventListener('click', () => {
+  sfx.unlock();
+  openWorldMap();
+});
+mapCloseBtn.addEventListener('click', () => {
+  state.shopOpen = false;
+  mapOverlayEl.classList.add('hidden');
 });
 
-btnStanceProtect.addEventListener('click', () => {
-  state.stance = 'PROTECT';
-  btnStanceProtect.classList.add('active');
-  btnStanceLine.classList.remove('active');
-  showToast('FLEET STANCE: PROTECT', 1400);
+settingsBtn.addEventListener('click', () => {
+  sfx.unlock();
+  resetJoystick();
+  state.shopOpen = true;
+  syncSettingsUI();
+  settingsOverlayEl.classList.remove('hidden');
 });
+settingsCloseBtn.addEventListener('click', () => {
+  state.shopOpen = false;
+  settingsOverlayEl.classList.add('hidden');
+});
+setMusicBtn.addEventListener('click', () => {
+  state.settings.music = !state.settings.music;
+  syncSettingsUI();
+  saveCareer();
+});
+setSfxBtn.addEventListener('click', () => {
+  state.settings.sfx = !state.settings.sfx;
+  syncSettingsUI();
+  saveCareer();
+});
+setGfxBtn.addEventListener('click', () => {
+  state.settings.highGfx = !state.settings.highGfx;
+  syncSettingsUI();
+  saveCareer();
+});
+
+// Fleet Stance Toggle (LINE | PROTECT | HUNT)
+function setFleetStance(mode) {
+  state.stance = mode;
+  btnStanceLine.classList.toggle('active', mode === 'LINE');
+  btnStanceProtect.classList.toggle('active', mode === 'PROTECT');
+  if (btnStanceHunt) btnStanceHunt.classList.toggle('active', mode === 'HUNT');
+  const label = mode === 'LINE' ? 'LINE AHEAD' : (mode === 'PROTECT' ? 'PROTECT FLAGSHIP' : 'HUNT RAIDERS');
+  showToast(`FLEET STANCE: ${label}`, 1500);
+}
+btnStanceLine.addEventListener('click', () => setFleetStance('LINE'));
+btnStanceProtect.addEventListener('click', () => setFleetStance('PROTECT'));
+if (btnStanceHunt) btnStanceHunt.addEventListener('click', () => setFleetStance('HUNT'));
 
 // Active Skills
 function triggerSkill(name) {
@@ -3718,6 +4023,14 @@ function clearDynamicEntities() {
   state.crates = [];
 }
 
+const BOSS_NAMES = [
+  "BLACKBEARD'S QUEEN ANNE",
+  'EL DIABLO DEL CARIBE',
+  "CAPTAIN VANE'S RANGER",
+  'THE CRIMSON KRAKEN',
+  "CALICO JACK'S DREAD",
+];
+
 function spawnPiratePatrols(waveNum, count) {
   // Clean up any fully sunk pirates from previous contract
   for (let i = state.pirates.length - 1; i >= 0; i--) {
@@ -3747,16 +4060,17 @@ function spawnPiratePatrols(waveNum, count) {
     // Spawn a Dread Pirate Galleon on wave 3+ (or Brig Boss on wave 2) as the flagship raider!
     const isGalleon = i === 0 && (waveNum >= 3 || state.rankIdx >= 2);
     const isBoss = i === 0 && waveNum >= 2;
+    const isFireShip = i === count - 1 && waveNum >= 3;
     const pir = createShip({
       team: 'pirate',
       modelTemplate: isGalleon ? assets.pirateGalleon : (isBoss ? assets.pirateBrig : assets.pirateSloop),
       x: sx,
       z: sz,
       yaw: Math.random() * Math.PI * 2,
-      maxHp: isGalleon ? 310 + waveNum * 30 : (isBoss ? 185 + waveNum * 25 : 75 + (waveNum - 1) * 18),
-      maxSpeed: isGalleon ? 8.6 : (isBoss ? 9.2 : 9.6 + Math.min(2.5, waveNum * 0.35)),
-      turnRate: isGalleon ? 0.80 : (isBoss ? 0.92 : 1.05),
-      scale: isGalleon ? 1.0 : (isBoss ? 1.04 : 0.98),
+      maxHp: isGalleon ? 310 + waveNum * 30 : (isBoss ? 185 + waveNum * 25 : (isFireShip ? 55 : 75 + (waveNum - 1) * 18)),
+      maxSpeed: isFireShip ? 13.4 : (isGalleon ? 8.6 : (isBoss ? 9.2 : 9.6 + Math.min(2.5, waveNum * 0.35))),
+      turnRate: isFireShip ? 1.35 : (isGalleon ? 0.80 : (isBoss ? 0.92 : 1.05)),
+      scale: isGalleon ? 1.0 : (isBoss ? 1.04 : (isFireShip ? 0.86 : 0.98)),
       cannons: isGalleon ? 7 : (isBoss ? 5 : 3),
       broadsideRange: isGalleon ? 46 : (isBoss ? 40 : 34),
       radius: isGalleon ? 7.0 : (isBoss ? 5.6 : 4.2),
@@ -3767,7 +4081,11 @@ function spawnPiratePatrols(waveNum, count) {
     });
     pir.isBoss = isBoss;
     pir.isGalleon = isGalleon;
-    if (isBoss) attachBossRing(pir);
+    pir.isFireShip = isFireShip;
+    if (isBoss) {
+      pir.bossTitle = BOSS_NAMES[(waveNum + state.rankIdx) % BOSS_NAMES.length];
+      attachBossRing(pir);
+    }
     state.pirates.push(pir);
   }
 }
@@ -3860,6 +4178,9 @@ function damageShip(ship, amount, hitX, hitY, hitZ, { isRaking = false, isChainS
   ship.hp = Math.max(0, ship.hp - finalAmt);
   ship.hitFlash = 0.16;
 
+  if (isRaking && ship.team === 'pirate') {
+    state.stats.rakingCrits += 1;
+  }
   if (isChainShot) {
     ship.sailSlowTimer = 6.0;
     spawnDamagePopup(ship.x, 8.2, ship.z, 'SAILS TORN!', 'chain');
@@ -3899,10 +4220,13 @@ function damageShip(ship, amount, hitX, hitY, hitZ, { isRaking = false, isChainS
     spawnParticles(ship.x, 2.0, ship.z, 10, 0xff7b29, 2, 6, 0.4, 0.8, 1, 0.6, 1.2);
 
     if (ship.team === 'pirate') {
+      state.stats.piratesSunk += 1;
+      if (ship.isBoss) state.stats.bossesSunk += 1;
       spawnSalvageCrate(ship.x, ship.z);
       const bountyWorth = ship.isBoss ? 2 : 1;
       state.unclaimedBounties += bountyWorth;
       if (ship.raidingTown) {
+        state.stats.townsSaved += 1;
         const town = ship.raidingTown;
         town.underAttack = false;
         town.raider = null;
@@ -3957,6 +4281,8 @@ function damageShip(ship, amount, hitX, hitY, hitZ, { isRaking = false, isChainS
       );
     } else if (ship.team === 'player' && !state.gameOver) {
       state.gameOver = true;
+      state.streak = 0;
+      saveCareer();
       state.combatMusicTimer = 0;
       updateMusicState(0);
       const lostContract = forfeitContractOnDefeat();
@@ -4303,6 +4629,22 @@ function updateEscorts(dt) {
     } else if (state.stance === 'LINE') {
       tx = p.x - fwdX * (15 + idx * 7) + sideX * side * 8;
       tz = p.z - fwdZ * (15 + idx * 7) + sideZ * side * 8;
+    } else if (state.stance === 'HUNT') {
+      let huntTarget = null;
+      let bestD = 115;
+      for (let k = 0; k < state.pirates.length; k++) {
+        const pr = state.pirates[k];
+        if (!pr.alive) continue;
+        const d = Math.hypot(pr.x - e.x, pr.z - e.z);
+        if (d < bestD) { bestD = d; huntTarget = pr; }
+      }
+      if (huntTarget) {
+        tx = huntTarget.x + Math.cos(state.time * 1.1 + idx) * 18;
+        tz = huntTarget.z + Math.sin(state.time * 1.1 + idx) * 18;
+      } else {
+        tx = p.x + fwdX * 12 + sideX * side * 14;
+        tz = p.z + fwdZ * 12 + sideZ * side * 14;
+      }
     } else {
       const orbitA = state.time * 0.85 + idx * Math.PI;
       tx = p.x + Math.cos(orbitA) * 16;
@@ -4355,6 +4697,13 @@ function updatePirates(dt) {
     }
 
     let tx, tz, speedMul;
+    if (pir.isFireShip) {
+      pir.damageSmokeTimer -= dt;
+      if (pir.damageSmokeTimer <= 0) {
+        pir.damageSmokeTimer = 0.16;
+        spawnParticles(pir.x, 2.6, pir.z, 2, 0xff6a1a, 1.0, 2.5, 0.35, 0.65, 3.5, 0.4, 0.8);
+      }
+    }
     if (pir.aiState === 'PATROL') {
       const pAng = state.time * 0.22 * pir.aiOrbitDir + pir.aiPhase;
       tx = pir.patrolCenterX + Math.cos(pAng) * pir.patrolRadius;
@@ -4364,7 +4713,7 @@ function updatePirates(dt) {
       tx = focusTarget.x;
       tz = focusTarget.z;
       speedMul = 1.0;
-      if (dist < 34 && dist > 1) {
+      if (!pir.isFireShip && dist < 34 && dist > 1) {
         const nx = dx / dist;
         const nz = dz / dist;
         const tanX = -nz * pir.aiOrbitDir;
@@ -4812,6 +5161,27 @@ function updateHUD() {
     if (cache.cdText !== cdText) {
       cache.cdText = cdText;
       mask.textContent = cdText;
+    }
+  }
+
+  // Named Pirate Boss HUD Banner (appears when an engaged Boss is within 95 units!)
+  if (bossBannerEl && state.player) {
+    let activeBoss = null;
+    for (let i = 0; i < state.pirates.length; i++) {
+      const pr = state.pirates[i];
+      if (!pr.alive || !pr.isBoss) continue;
+      if (Math.hypot(pr.x - state.player.x, pr.z - state.player.z) < 95) {
+        activeBoss = pr;
+        break;
+      }
+    }
+    if (activeBoss && !state.docked && !state.gameOver) {
+      bossBannerEl.classList.remove('hidden');
+      bossNameEl.textContent = `💀 ${activeBoss.bossTitle || 'DREAD PIRATE'}`;
+      bossClassEl.textContent = activeBoss.isGalleon ? 'DREAD GALLEON' : 'DREAD BRIG';
+      bossHpFillEl.style.width = `${Math.max(0, (activeBoss.hp / activeBoss.maxHp) * 100)}%`;
+    } else {
+      bossBannerEl.classList.add('hidden');
     }
   }
 
@@ -5580,6 +5950,7 @@ function updatePirateForts(dt) {
           f.hpBar.group.visible = true;
 
           // Reward + partial hull repair from the new friendly garrison
+          state.stats.fortsCaptured += 1;
           state.gold += 150;
           state.xp += 35;
           p.hp = Math.min(p.maxHp, p.hp + Math.round(p.maxHp * 0.25));
@@ -5995,6 +6366,17 @@ function resolveShipCollisions(dt) {
         const dmgToB = Math.round((14 + aBowAlign * 22) * (massA / massB) ** 0.45 * speedFactor);
         const dmgToA = Math.round((14 + bBowAlign * 22) * (massB / massA) ** 0.45 * speedFactor);
 
+        // Fire Ship detonation on ram!
+        if (a.isFireShip || b.isFireShip) {
+          const fireShip = a.isFireShip ? a : b;
+          const victim = a.isFireShip ? b : a;
+          spawnParticles(fireShip.x, 3.0, fireShip.z, 24, 0xff6a1a, 4, 12, 0.5, 1.1, 2, 0.8, 1.8);
+          damageShip(victim, 45, hitX, 2.2, hitZ);
+          spawnDamagePopup(victim.x, 8.5, victim.z, 'FIRE SHIP!', 'crit');
+          damageShip(fireShip, fireShip.maxHp + 10, fireShip.x, 2.0, fireShip.z);
+          continue;
+        }
+
         // Foam spray + heavy ramming timber crunch SFX
         spawnParticles(hitX, 1.4, hitZ, 8, 0xeaf9ff, 2.5, 6.5, 0.35, 0.65, -10, 0.45, 0.85);
         sfx.playRam();
@@ -6242,6 +6624,7 @@ async function init() {
     assets.portRoyal = portRoyal;
 
     loadCareer();
+    syncSettingsUI();
     factionBritishBtn.classList.toggle('active', state.faction !== 'spanish');
     factionSpanishBtn.classList.toggle('active', state.faction === 'spanish');
     buildIslands();
@@ -6250,6 +6633,9 @@ async function init() {
     startWave(state.wave, { reason: 'init' });
     spawnActiveContractObjectives();
     state.running = false; // Wait cleanly on the Title & Faction Select screen until player clicks SET SAIL!
+    if (state.stats.piratesSunk > 0 || state.gold > 0 || state.rankIdx > 0) {
+      titleStartBtn.textContent = `CONTINUE (${SHIP_CLASSES[state.rankIdx].rank})`;
+    }
     updateMusicState(0);
     if (document.hidden) {
       sfx.setHidden(true);

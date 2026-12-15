@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2a95b3"/>
+      <stop offset="100%" stop-color="#133a54"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <circle cx="256" cy="256" r="196" fill="none" stroke="#f3c862" stroke-width="14" opacity="0.85"/>
+  <!-- Stylized low-poly naval ship silhouette -->
+  <polygon points="116,326 396,326 356,386 156,386" fill="#4a2614"/>
+  <rect x="138" y="316" width="236" height="16" fill="#f3c862"/>
+  <rect x="248" y="114" width="16" height="206" fill="#6b3e1b"/>
+  <!-- Billowed cream sails -->
+  <polygon points="154,200 358,200 342,296 170,296" fill="#f2ead7"/>
+  <polygon points="184,132 328,132 316,192 196,192" fill="#f2ead7"/>
+  <!-- Red naval pennant -->
+  <polygon points="264,114 338,132 264,150" fill="#c41e1e"/>
+  <!-- Waves -->
+  <path d="M90 398 Q140 378 190 398 T290 398 T390 398 T430 398" fill="none" stroke="#a6f0ff" stroke-width="14" stroke-linecap="round"/>
+</svg>

@@ -3,6 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#193549" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <title>Pirate Hunter</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
@@ -58,7 +63,19 @@
         <div id="gold-badge" class="gold-badge">🪙 0</div>
         <div id="wind-status" class="wind-badge">WIND: FAIR</div>
         <div id="time-badge" class="time-badge" title="Time of Day">☀</div>
+        <button id="settings-btn" class="mute-btn" type="button" title="Settings & Audio">⚙</button>
         <button id="mute-btn" class="mute-btn" type="button" title="Toggle Sound">🔊</button>
+      </div>
+
+      <!-- NAMED PIRATE BOSS HEALTH BANNER -->
+      <div id="boss-banner" class="boss-banner hidden">
+        <div class="boss-banner-top">
+          <span id="boss-name" class="boss-name">💀 BLACKBEARD'S REVENGE</span>
+          <span id="boss-class" class="boss-class">DREAD GALLEON</span>
+        </div>
+        <div class="boss-hp-track">
+          <div id="boss-hp-fill" class="boss-hp-fill"></div>
+        </div>
       </div>
 
       <!-- TOP-LEFT HARBOR PROMPT & COMPACT ADMIRALTY CONTRACT TRACKER -->
@@ -86,11 +103,11 @@
         </div>
       </div>
 
-      <!-- NAUTICAL RADAR MINIMAP -->
-      <div class="radar-wrap" title="Sea Chart">
+      <!-- NAUTICAL RADAR MINIMAP (Tap or press M for Full Sea Chart!) -->
+      <button id="radar-btn" class="radar-wrap radar-btn" type="button" title="Tap or press M to open Caribbean Sea Chart">
         <canvas id="radar-canvas" width="92" height="92"></canvas>
         <div id="region-label" class="region-label">PORT ROYAL</div>
-      </div>
+      </button>
 
       <!-- SCREEN-EDGE OFF-SCREEN TARGET INDICATORS -->
       <div id="edge-indicators" class="edge-indicators" aria-hidden="true">
@@ -159,16 +176,21 @@
             </div>
           </div>
 
-          <!-- Fleet Stance Toggle -->
+          <!-- Fleet Stance Toggle (LINE | PROTECT | HUNT) -->
           <div class="stance-toggle">
             <button id="stance-line" class="stance-btn active" type="button">
-              <span class="stance-icon">▬ ▬ ▬</span>
+              <span class="stance-icon">▬ ▬</span>
               <span class="stance-text">LINE</span>
             </button>
             <div class="stance-divider"></div>
             <button id="stance-protect" class="stance-btn" type="button">
               <span class="stance-icon">🛡</span>
               <span class="stance-text">PROTECT</span>
+            </button>
+            <div class="stance-divider"></div>
+            <button id="stance-hunt" class="stance-btn" type="button">
+              <span class="stance-icon">⚔</span>
+              <span class="stance-text">HUNT</span>
             </button>
           </div>
         </div>
@@ -271,21 +293,81 @@
               </div>
               <span id="upg-speed-cost" class="shop-cost">🪙 120</span>
             </button>
+            <button id="upg-escort" class="shop-item" type="button">
+              <div class="shop-item-left">
+                <div class="shop-item-title">⚓ Upgrade Escorts to Brigs</div>
+                <div id="upg-escort-sub" class="shop-item-sub">Promote AI Escort Sloops → 10-Gun Brigs</div>
+              </div>
+              <span id="upg-escort-cost" class="shop-cost">🪙 450</span>
+            </button>
           </div>
           <button id="shop-close-btn" class="overlay-btn" type="button">RETURN TO HARBOR</button>
         </div>
       </div>
 
-      <!-- NAVAL CAREER LEDGER OVERLAY (Clicking Top-Left Rank Badge) -->
+      <!-- NAVAL CAREER LEDGER & CAPTAIN'S LOG OVERLAY -->
       <div id="career-overlay" class="overlay hidden">
         <div class="overlay-card shop-card">
           <div class="overlay-badge">ROYAL NAVY CAREER</div>
           <h1>ADMIRALTY LEDGER</h1>
+          <div id="streak-pill" class="streak-pill">🔥 VOYAGE STREAK: 0 • 1.0× REWARDS</div>
           <div id="career-list" class="career-list"></div>
+          <div class="shop-section-label">CAPTAIN'S LOG & MEDALS</div>
+          <div id="stats-grid" class="stats-grid"></div>
+          <div id="medals-row" class="medals-row"></div>
           <div class="career-footer">
             <button id="career-close-btn" class="overlay-btn" type="button">CLOSE</button>
             <button id="career-reset-btn" class="career-reset-btn" type="button">Reset Career</button>
           </div>
+        </div>
+      </div>
+
+      <!-- FULL-SCREEN CARIBBEAN SEA CHART OVERLAY -->
+      <div id="map-overlay" class="overlay hidden">
+        <div class="overlay-card map-card">
+          <div class="overlay-badge">CARIBBEAN SEA CHART</div>
+          <canvas id="world-map-canvas" width="320" height="320"></canvas>
+          <div class="map-legend">
+            <span><i class="lg-dot lg-port"></i>Port Royal</span>
+            <span><i class="lg-dot lg-town"></i>Town</span>
+            <span><i class="lg-dot lg-fort-r"></i>Pirate Fort</span>
+            <span><i class="lg-dot lg-fort-g"></i>Friendly Fort</span>
+            <span><i class="lg-dot lg-pir"></i>Raider</span>
+            <span><i class="lg-dot lg-miss"></i>Mission</span>
+          </div>
+          <button id="map-close-btn" class="overlay-btn" type="button">CLOSE CHART</button>
+        </div>
+      </div>
+
+      <!-- SETTINGS OVERLAY -->
+      <div id="settings-overlay" class="overlay hidden">
+        <div class="overlay-card shop-card">
+          <div class="overlay-badge">SHIP SETTINGS</div>
+          <h1>OPTIONS</h1>
+          <div class="shop-list">
+            <button id="set-music-btn" class="shop-item" type="button">
+              <div class="shop-item-left">
+                <div class="shop-item-title">🎵 Naval Music</div>
+                <div class="shop-item-sub">Ambient & battle sea shanties</div>
+              </div>
+              <span id="set-music-val" class="shop-cost">ON</span>
+            </button>
+            <button id="set-sfx-btn" class="shop-item" type="button">
+              <div class="shop-item-left">
+                <div class="shop-item-title">🔊 Sound Effects</div>
+                <div class="shop-item-sub">Cannons, splinters & ocean waves</div>
+              </div>
+              <span id="set-sfx-val" class="shop-cost">ON</span>
+            </button>
+            <button id="set-gfx-btn" class="shop-item" type="button">
+              <div class="shop-item-left">
+                <div class="shop-item-title">✨ Graphics Quality</div>
+                <div class="shop-item-sub">High shadows vs Battery Saver</div>
+              </div>
+              <span id="set-gfx-val" class="shop-cost">HIGH</span>
+            </button>
+          </div>
+          <button id="settings-close-btn" class="overlay-btn" type="button">DONE</button>
         </div>
       </div>
 

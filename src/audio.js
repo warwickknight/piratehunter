@@ -49,6 +49,8 @@ class SoundEngine {
     this.musicBus = null;
     this.musicDuckGain = null;
     this.muted = false;
+    this.musicEnabled = true;
+    this.sfxEnabled = true;
     this._paused = false;
     this._tabHidden = false;
     this._suspendTimer = null;
@@ -150,6 +152,23 @@ class SoundEngine {
       this.master.gain.setTargetAtTime(this.muted ? 0 : 0.9, this.ctx.currentTime, 0.08);
     }
     return this.muted;
+  }
+
+  setMusicEnabled(enabled) {
+    this.musicEnabled = Boolean(enabled);
+    if (this.musicBus && this.ctx) {
+      this.musicBus.gain.setTargetAtTime(this.musicEnabled ? 1.0 : 0.0, this.ctx.currentTime, 0.12);
+    }
+  }
+
+  setSfxEnabled(enabled) {
+    this.sfxEnabled = Boolean(enabled);
+    if (this.oceanGain && this.ctx) {
+      this.oceanGain.gain.setTargetAtTime(this.sfxEnabled ? 0.055 : 0.0, this.ctx.currentTime, 0.12);
+    }
+    if (this.windGain && this.ctx) {
+      this.windGain.gain.setTargetAtTime(this.sfxEnabled ? 0.008 : 0.0, this.ctx.currentTime, 0.12);
+    }
   }
 
   setPaused(paused) {
@@ -586,7 +605,7 @@ class SoundEngine {
   // SAMPLE SFX PLAYBACK HELPERS
   // ==========================================================================
   _canPlaySfx() {
-    return Boolean(!this.muted && this.ctx && !this._paused && !this._tabHidden);
+    return Boolean(!this.muted && this.sfxEnabled && this.ctx && !this._paused && !this._tabHidden);
   }
 
   _playSampleBuffer(buffer, { gain = 0.5, playbackRate = 1.0, onEnded = null } = {}) {
