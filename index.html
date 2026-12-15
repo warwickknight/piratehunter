@@ -12,7 +12,7 @@
 
       <!-- TOP HUD BAR -->
       <div id="top-hud">
-        <button id="rank-pill-btn" class="hud-pill rank-pill" type="button" title="Click or press Tab to cycle Flagship class">
+        <button id="rank-pill-btn" class="hud-pill rank-pill" type="button" title="View Naval Career & Promotion Progress">
           <div class="crown-icon" aria-hidden="true">👑</div>
           <div class="rank-info">
             <div id="rank-label" class="rank-title">LIEUTENANT • SLOOP</div>
@@ -129,33 +129,49 @@
         </div>
       </div>
 
-      <!-- PORT ROYAL DRYDOCK SHOP OVERLAY -->
+      <!-- PORT ROYAL DRYDOCK & ADMIRALTY OVERLAY -->
       <div id="shop-overlay" class="overlay hidden">
         <div class="overlay-card shop-card">
-          <div class="overlay-badge">PORT ROYAL DRYDOCK</div>
-          <h1>NAVAL OUTFITTER</h1>
+          <div class="overlay-badge">PORT ROYAL ADMIRALTY</div>
+          <h1 id="shop-ship-heading">NAVAL SLOOP REFIT</h1>
           <div id="shop-gold" class="shop-gold">🪙 0 GOLD</div>
+
+          <!-- ADMIRALTY PROMOTION HERO CARD -->
+          <div id="promo-card" class="promo-card">
+            <div class="promo-header">
+              <span class="promo-tag">👑 NEXT PROMOTION</span>
+              <span id="promo-rank-name" class="promo-rank">COMMANDER • BRIG</span>
+            </div>
+            <div id="promo-stats" class="promo-stats">10 Cannons • 215 Hull • +1 Escort</div>
+            <div class="promo-reqs">
+              <span id="promo-xp-req">XP: 20 / 100</span>
+              <span id="promo-gold-req">Fee: 🪙 300</span>
+            </div>
+            <button id="btn-promote" class="promo-btn" type="button" disabled>EARN SERVICE XP TO PROMOTE</button>
+          </div>
+
+          <div class="shop-section-label">CURRENT SHIP REFITS (MAX LV 3)</div>
           <div class="shop-list">
             <button id="upg-hull" class="shop-item" type="button">
               <div class="shop-item-left">
-                <div class="shop-item-title">🛡 Reinforced Oak Hull</div>
-                <div id="upg-hull-sub" class="shop-item-sub">Lv 0 • +40 Max HP & Repair</div>
+                <div class="shop-item-title">🛡 Oak Planking</div>
+                <div id="upg-hull-sub" class="shop-item-sub">Lv 0/3 • +25 Max HP</div>
               </div>
-              <span id="upg-hull-cost" class="shop-cost">🪙 150</span>
+              <span id="upg-hull-cost" class="shop-cost">🪙 120</span>
             </button>
             <button id="upg-cannons" class="shop-item" type="button">
               <div class="shop-item-left">
-                <div class="shop-item-title">💣 Heavy Iron Cannons</div>
-                <div id="upg-cannons-sub" class="shop-item-sub">Lv 0 • +20% Broadside DMG</div>
+                <div class="shop-item-title">💣 Gunner Drills</div>
+                <div id="upg-cannons-sub" class="shop-item-sub">Lv 0/3 • +12% DMG & Faster Reload</div>
               </div>
-              <span id="upg-cannons-cost" class="shop-cost">🪙 175</span>
+              <span id="upg-cannons-cost" class="shop-cost">🪙 150</span>
             </button>
             <button id="upg-speed" class="shop-item" type="button">
               <div class="shop-item-left">
-                <div class="shop-item-title">⛵ Copper Hull Sheathing</div>
-                <div id="upg-speed-sub" class="shop-item-sub">Lv 0 • +12% Sailing Speed</div>
+                <div class="shop-item-title">⛵ Sail Rigging</div>
+                <div id="upg-speed-sub" class="shop-item-sub">Lv 0/3 • +8% Speed & Turn</div>
               </div>
-              <span id="upg-speed-cost" class="shop-cost">🪙 150</span>
+              <span id="upg-speed-cost" class="shop-cost">🪙 120</span>
             </button>
             <button id="btn-start-escort" class="shop-item shop-mission" type="button">
               <div class="shop-item-left">
@@ -165,7 +181,20 @@
               <span class="shop-cost">+400 🪙</span>
             </button>
           </div>
-          <button id="shop-close-btn" class="overlay-btn" type="button">RETURN TO SEA</button>
+          <button id="shop-close-btn" class="overlay-btn" type="button">RETURN TO HARBOR</button>
+        </div>
+      </div>
+
+      <!-- NAVAL CAREER LEDGER OVERLAY (Clicking Top-Left Rank Badge) -->
+      <div id="career-overlay" class="overlay hidden">
+        <div class="overlay-card shop-card">
+          <div class="overlay-badge">ROYAL NAVY CAREER</div>
+          <h1>ADMIRALTY LEDGER</h1>
+          <div id="career-list" class="career-list"></div>
+          <div class="career-footer">
+            <button id="career-close-btn" class="overlay-btn" type="button">CLOSE</button>
+            <button id="career-reset-btn" class="career-reset-btn" type="button">Reset Career</button>
+          </div>
         </div>
       </div>
 

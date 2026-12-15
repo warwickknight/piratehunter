@@ -21,7 +21,14 @@ const drydockBtn = document.getElementById('drydock-btn');
 const castoffBtn = document.getElementById('castoff-btn');
 const muteBtn = document.getElementById('mute-btn');
 const shopOverlayEl = document.getElementById('shop-overlay');
+const shopShipHeadingEl = document.getElementById('shop-ship-heading');
 const shopGoldEl = document.getElementById('shop-gold');
+const promoCardEl = document.getElementById('promo-card');
+const promoRankNameEl = document.getElementById('promo-rank-name');
+const promoStatsEl = document.getElementById('promo-stats');
+const promoXpReqEl = document.getElementById('promo-xp-req');
+const promoGoldReqEl = document.getElementById('promo-gold-req');
+const btnPromote = document.getElementById('btn-promote');
 const upgHullBtn = document.getElementById('upg-hull');
 const upgHullSub = document.getElementById('upg-hull-sub');
 const upgHullCost = document.getElementById('upg-hull-cost');
@@ -33,6 +40,10 @@ const upgSpeedSub = document.getElementById('upg-speed-sub');
 const upgSpeedCost = document.getElementById('upg-speed-cost');
 const btnStartEscort = document.getElementById('btn-start-escort');
 const shopCloseBtn = document.getElementById('shop-close-btn');
+const careerOverlayEl = document.getElementById('career-overlay');
+const careerListEl = document.getElementById('career-list');
+const careerCloseBtn = document.getElementById('career-close-btn');
+const careerResetBtn = document.getElementById('career-reset-btn');
 const playerHpFillEl = document.getElementById('player-hp-fill');
 const toastEl = document.getElementById('toast-banner');
 const radarCanvas = document.getElementById('radar-canvas');
@@ -185,6 +196,8 @@ const ARENA_RADIUS = 360;
 const PIRATE_AGGRO_RANGE = 78;
 const PIRATE_DISENGAGE_RANGE = 140;
 const BROADSIDE_HALF_ANGLE = THREE.MathUtils.degToRad(36);
+const MAX_REFIT_LEVEL = 3;
+const SAVE_KEY = 'pirate_hunter_career_v1';
 
 const SHIP_CLASSES = [
   {
@@ -195,6 +208,9 @@ const SHIP_CLASSES = [
     maxSpeed: 13.0,
     turnRate: 1.42,
     cannons: 3,
+    escorts: 0,
+    promoXp: 100,
+    promoGold: 250,
     broadsideRange: 34,
     camHeight: 58,
     camDist: 46,
@@ -212,6 +228,9 @@ const SHIP_CLASSES = [
     maxSpeed: 12.2,
     turnRate: 1.26,
     cannons: 5,
+    escorts: 1,
+    promoXp: 160,
+    promoGold: 550,
     broadsideRange: 40,
     camHeight: 67,
     camDist: 53,
@@ -229,6 +248,9 @@ const SHIP_CLASSES = [
     maxSpeed: 11.6,
     turnRate: 1.12,
     cannons: 7,
+    escorts: 2,
+    promoXp: 240,
+    promoGold: 1000,
     broadsideRange: 46,
     camHeight: 78,
     camDist: 61,
@@ -246,6 +268,9 @@ const SHIP_CLASSES = [
     maxSpeed: 10.6,
     turnRate: 0.96,
     cannons: 9,
+    escorts: 2,
+    promoXp: 0,
+    promoGold: 0,
     broadsideRange: 52,
     camHeight: 90,
     camDist: 70,
@@ -267,16 +292,16 @@ const state = {
   unclaimedBounties: 0,
   contractComplete: false,
   gold: 0,
-  xp: 20,
+  xp: 0,
   rankIdx: 0,
   upgrades: { hull: 0, cannons: 0, speed: 0 },
   shopOpen: false,
   docked: false,
   stance: 'LINE', // 'LINE' | 'PROTECT'
-  windAngle: THREE.MathUtils.degToRad(35), // Direction wind blows TOWARD (radians, 0 = North/-Z)
+  windAngle: THREE.MathUtils.degToRad(35),
   windChangeTimer: 28,
   player: null,
-  escort: null,
+  escorts: [],
   merchant: null,
   pirates: [],
   islands: [],
@@ -291,6 +316,48 @@ const state = {
     grapeshot: { cd: 0, maxCd: 10 },
   },
 };
+
+function saveCareer() {
+  try {
+    localStorage.setItem(
+      SAVE_KEY,
+      JSON.stringify({
+        rankIdx: state.rankIdx,
+        xp: state.xp,
+        gold: state.gold,
+        wave: state.wave,
+        upgrades: state.upgrades,
+      })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadCareer() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return;
+    const data = JSON.parse(raw);
+    if (typeof data.rankIdx === 'number') state.rankIdx = THREE.MathUtils.clamp(data.rankIdx, 0, SHIP_CLASSES.length - 1);
+    if (typeof data.xp === 'number') state.xp = Math.max(0, data.xp);
+    if (typeof data.gold === 'number') state.gold = Math.max(0, data.gold);
+    if (typeof data.wave === 'number') state.wave = Math.max(1, data.wave);
+    if (data.upgrades) {
+      state.upgrades.hull = THREE.MathUtils.clamp(data.upgrades.hull || 0, 0, MAX_REFIT_LEVEL);
+      state.upgrades.cannons = THREE.MathUtils.clamp(data.upgrades.cannons || 0, 0, MAX_REFIT_LEVEL);
+      state.upgrades.speed = THREE.MathUtils.clamp(data.upgrades.speed || 0, 0, MAX_REFIT_LEVEL);
+    }
+  } catch {
+    // ignore parse errors
+  }
+}
+
+function canPromoteNow() {
+  if (state.rankIdx >= SHIP_CLASSES.length - 1) return false;
+  const cls = SHIP_CLASSES[state.rankIdx];
+  return state.xp >= cls.promoXp && state.gold >= cls.promoGold;
+}
 
 // ============================================================================
 // TOAST HELPER
@@ -607,7 +674,7 @@ function fireBroadside(ship, side, isGrapeShot = false) {
     const t = count === 1 ? 0 : (i / (count - 1)) - 0.5;
     offsets.push(t * ship.cannonSpan);
   }
-  const dmgMul = ship.team === 'player' ? (1 + state.upgrades.cannons * 0.2) : 1;
+  const dmgMul = ship.team === 'player' ? (1 + state.upgrades.cannons * 0.12) : 1;
   const dmg = Math.round((isGrapeShot ? 16 : (ship.team === 'player' ? 18 : 10)) * dmgMul);
 
   if (ship.team === 'player' || Math.hypot(ship.x - (state.player?.x || 0), ship.z - (state.player?.z || 0)) < 90) {
@@ -757,6 +824,28 @@ function buildIslands() {
   }
 }
 
+function spawnEscortFleet(baseX, baseZ) {
+  state.escorts.forEach((e) => scene.remove(e.root));
+  state.escorts = [];
+  const count = SHIP_CLASSES[state.rankIdx].escorts;
+  for (let i = 0; i < count; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const esc = createShip({
+      team: 'ally',
+      modelTemplate: assets.navalSloop,
+      x: baseX + side * (12 + i * 4),
+      z: baseZ + 10 + i * 5,
+      yaw: 0,
+      maxHp: 95,
+      maxSpeed: 12.6,
+      turnRate: 1.5,
+      scale: 0.82,
+    });
+    esc.slotIdx = i;
+    state.escorts.push(esc);
+  }
+}
+
 function dockAtPortRoyal() {
   if (state.docked) return;
   const h = state.harbor;
@@ -773,22 +862,18 @@ function dockAtPortRoyal() {
     const claimed = state.unclaimedBounties;
     state.unclaimedBounties = 0;
     const goldEarned = claimed * 150 + (state.contractComplete ? 200 : 0);
-    const xpEarned = claimed * 35 + (state.contractComplete ? 25 : 0);
+    const xpEarned = claimed * 35 + (state.contractComplete ? 30 : 0);
     state.gold += goldEarned;
     state.xp += xpEarned;
+    saveCareer();
 
     spawnParticles(new THREE.Vector3(p.x, 3.2, p.z), 16, 0xffe066, [3, 8], [0.55, 1.1], 2.2, [0.45, 0.9]);
+    sfx.playCoins();
 
-    if (state.xp >= 100 && state.rankIdx < SHIP_CLASSES.length - 1) {
-      state.xp -= 100;
-      state.rankIdx += 1;
-      const cls = SHIP_CLASSES[state.rankIdx];
-      swapPlayerToClass(state.rankIdx, true);
-      sfx.playFanfare();
-      showToast(`PROMOTED TO ${cls.rank}! +${goldEarned} GOLD • UNLOCKED ${cls.name}!`, 3600);
+    if (canPromoteNow()) {
+      showToast(`+${goldEarned} GOLD • 👑 PROMOTION READY IN DRYDOCK!`, 3400);
     } else {
-      sfx.playCoins();
-      showToast(`BOUNTY CLAIMED AT PORT ROYAL! +${goldEarned} GOLD`, 2800);
+      showToast(`BOUNTY CLAIMED! +${goldEarned} GOLD & +${xpEarned} XP`, 2800);
     }
 
     if (state.contractComplete) {
@@ -796,38 +881,30 @@ function dockAtPortRoyal() {
       state.wave += 1;
       state.bountyTarget = 2 + state.wave;
       state.bountySunk = 0;
+      saveCareer();
       spawnPiratePatrols(state.wave, state.bountyTarget);
       setTimeout(() => {
         if (!state.gameOver) {
           showToast(`NEW CONTRACT: HUNT ${state.bountyTarget} PIRATES ON RADAR`, 2800);
         }
-      }, 2900);
+      }, 3000);
     }
+  } else if (canPromoteNow()) {
+    showToast('👑 ADMIRALTY PROMOTION READY — OPEN DRYDOCK!', 2800);
   } else {
     showToast('MOORED AT PORT ROYAL HARBOR', 1800);
   }
 
   // 2. Full fleet repair & escort refit at the docks!
-  const needsRepair = p.hp < p.maxHp || (state.escort && (!state.escort.alive || state.escort.hp < state.escort.maxHp));
-  if (needsRepair) {
+  const expectedEscorts = SHIP_CLASSES[state.rankIdx].escorts;
+  const aliveEscorts = state.escorts.filter((e) => e.alive).length;
+  const escortDamaged = state.escorts.some((e) => e.alive && e.hp < e.maxHp);
+  if (p.hp < p.maxHp || aliveEscorts < expectedEscorts || escortDamaged) {
     p.hp = p.maxHp;
-    if (state.escort) {
-      if (!state.escort.alive) {
-        scene.remove(state.escort.root);
-        state.escort = createShip({
-          team: 'ally',
-          modelTemplate: assets.navalSloop,
-          x: h.dockX - 12,
-          z: h.dockZ - 8,
-          yaw: 0,
-          maxHp: 95,
-          maxSpeed: 12.6,
-          turnRate: 1.5,
-          scale: 0.82,
-        });
-      } else {
-        state.escort.hp = state.escort.maxHp;
-      }
+    if (aliveEscorts < expectedEscorts) {
+      spawnEscortFleet(h.dockX, h.dockZ - 6);
+    } else {
+      state.escorts.forEach((e) => { e.hp = e.maxHp; });
     }
     spawnParticles(new THREE.Vector3(p.x, 2.2, p.z), 10, 0x58eb85, [2, 5], [0.45, 0.9], 2, [0.4, 0.8]);
   }
@@ -908,45 +985,126 @@ function updateHarborDock(dt) {
 }
 
 // ============================================================================
-// PORT ROYAL DRYDOCK SHOP & ESCORT CONVOY MISSIONS
+// PORT ROYAL DRYDOCK REFITS, ADMIRALTY PROMOTION & ESCORT CONVOY MISSIONS
 // ============================================================================
 function getUpgradeCost(type) {
-  const base = type === 'cannons' ? 175 : 150;
-  return base + state.upgrades[type] * 100;
+  const base = type === 'cannons' ? 150 : 120;
+  const step = type === 'cannons' ? 90 : 80;
+  return base + state.upgrades[type] * step;
 }
 
 function refreshShopUI() {
+  const cur = SHIP_CLASSES[state.rankIdx];
+  shopShipHeadingEl.textContent = `${cur.name} REFIT & ADMIRALTY`;
   shopGoldEl.textContent = `🪙 ${state.gold} GOLD`;
 
+  // Admiralty Promotion Card
+  if (state.rankIdx >= SHIP_CLASSES.length - 1) {
+    promoCardEl.style.display = 'block';
+    promoRankNameEl.textContent = 'COMMODORE (MAX RANK)';
+    promoStatsEl.textContent = 'You command the flagship Ship of the Line & Royal Squadron!';
+    promoXpReqEl.textContent = 'Service Complete';
+    promoGoldReqEl.textContent = '👑 Supreme Command';
+    btnPromote.disabled = true;
+    btnPromote.textContent = 'HIGHEST NAVAL RANK ACHIEVED';
+  } else {
+    const next = SHIP_CLASSES[state.rankIdx + 1];
+    const xpOk = state.xp >= cur.promoXp;
+    const goldOk = state.gold >= cur.promoGold;
+    const escortDelta = next.escorts - cur.escorts;
+    promoCardEl.style.display = 'block';
+    promoRankNameEl.textContent = `${next.rank} • ${next.name}`;
+    promoStatsEl.textContent = `${next.cannons * 2} Guns • ${next.maxHp} Hull${escortDelta > 0 ? ` • +${escortDelta} Escort` : ''}`;
+    promoXpReqEl.textContent = `XP: ${Math.min(state.xp, cur.promoXp)} / ${cur.promoXp}${xpOk ? ' ✓' : ''}`;
+    promoGoldReqEl.textContent = `Commission: 🪙 ${cur.promoGold}${goldOk ? ' ✓' : ''}`;
+    btnPromote.disabled = !(xpOk && goldOk);
+    if (xpOk && goldOk) {
+      btnPromote.textContent = `👑 ACCEPT COMMISSION: ${next.name}`;
+    } else if (!xpOk) {
+      btnPromote.textContent = `NEED ${cur.promoXp - state.xp} MORE SERVICE XP`;
+    } else {
+      btnPromote.textContent = `NEED 🪙 ${cur.promoGold - state.gold} MORE GOLD`;
+    }
+  }
+
+  // Per-ship capped refits (Max Lv 3)
+  const hLv = state.upgrades.hull;
   const hCost = getUpgradeCost('hull');
-  upgHullSub.textContent = `Lv ${state.upgrades.hull} • +40 Max HP & Full Repair`;
-  upgHullCost.textContent = `🪙 ${hCost}`;
-  upgHullBtn.disabled = state.gold < hCost;
+  upgHullSub.textContent = `Lv ${hLv}/${MAX_REFIT_LEVEL} • +25 Max HP`;
+  upgHullCost.textContent = hLv >= MAX_REFIT_LEVEL ? 'MAXED' : `🪙 ${hCost}`;
+  upgHullBtn.disabled = hLv >= MAX_REFIT_LEVEL || state.gold < hCost;
 
+  const cLv = state.upgrades.cannons;
   const cCost = getUpgradeCost('cannons');
-  upgCannonsSub.textContent = `Lv ${state.upgrades.cannons} • +20% Broadside DMG`;
-  upgCannonsCost.textContent = `🪙 ${cCost}`;
-  upgCannonsBtn.disabled = state.gold < cCost;
+  upgCannonsSub.textContent = `Lv ${cLv}/${MAX_REFIT_LEVEL} • +12% DMG & Faster Reload`;
+  upgCannonsCost.textContent = cLv >= MAX_REFIT_LEVEL ? 'MAXED' : `🪙 ${cCost}`;
+  upgCannonsBtn.disabled = cLv >= MAX_REFIT_LEVEL || state.gold < cCost;
 
+  const sLv = state.upgrades.speed;
   const sCost = getUpgradeCost('speed');
-  upgSpeedSub.textContent = `Lv ${state.upgrades.speed} • +12% Sailing Speed`;
-  upgSpeedCost.textContent = `🪙 ${sCost}`;
-  upgSpeedBtn.disabled = state.gold < sCost;
+  upgSpeedSub.textContent = `Lv ${sLv}/${MAX_REFIT_LEVEL} • +8% Speed & Turn`;
+  upgSpeedCost.textContent = sLv >= MAX_REFIT_LEVEL ? 'MAXED' : `🪙 ${sCost}`;
+  upgSpeedBtn.disabled = sLv >= MAX_REFIT_LEVEL || state.gold < sCost;
 
   btnStartEscort.disabled = Boolean(state.merchant && state.merchant.alive);
 }
 
+function acceptPromotion() {
+  if (!canPromoteNow()) return;
+  const cur = SHIP_CLASSES[state.rankIdx];
+  state.xp = Math.max(0, state.xp - cur.promoXp);
+  state.gold -= cur.promoGold;
+  state.rankIdx += 1;
+  // Reset per-ship refits for the brand-new larger vessel!
+  state.upgrades = { hull: 0, cannons: 0, speed: 0 };
+  saveCareer();
+
+  const next = SHIP_CLASSES[state.rankIdx];
+  swapPlayerToClass(state.rankIdx, true);
+  if (state.player) state.player.hp = state.player.maxHp;
+  if (state.harbor) {
+    spawnEscortFleet(state.harbor.dockX, state.harbor.dockZ - 6);
+  }
+  sfx.playFanfare();
+  refreshShopUI();
+  updateHUD();
+  showToast(`👑 PROMOTED TO ${next.rank}! COMMANDING ${next.name}!`, 3800);
+}
+
 function buyUpgrade(type) {
+  if (state.upgrades[type] >= MAX_REFIT_LEVEL) return;
   const cost = getUpgradeCost(type);
   if (state.gold < cost) return;
   state.gold -= cost;
   state.upgrades[type] += 1;
+  saveCareer();
   sfx.playCoins();
   swapPlayerToClass(state.rankIdx, true);
   if (type === 'hull' && state.player) state.player.hp = state.player.maxHp;
   refreshShopUI();
   updateHUD();
-  showToast(`DRYDOCK UPGRADE INSTALLED!`, 1800);
+  showToast(`SHIP REFIT INSTALLED (LV ${state.upgrades[type]}/${MAX_REFIT_LEVEL})`, 1800);
+}
+
+function openCareerLedger() {
+  state.shopOpen = true;
+  careerListEl.innerHTML = '';
+  SHIP_CLASSES.forEach((cls, idx) => {
+    const row = document.createElement('div');
+    const isCur = idx === state.rankIdx;
+    const isUnlocked = idx < state.rankIdx;
+    row.className = `career-row${isCur ? ' current' : (isUnlocked ? ' unlocked' : '')}`;
+    const statusText = isCur ? 'ACTIVE' : (isUnlocked ? 'EARNED ✓' : 'LOCKED');
+    row.innerHTML = `
+      <div>
+        <div class="career-row-title">${cls.rank} • ${cls.name}</div>
+        <div class="career-row-sub">${cls.cannons * 2} Guns • ${cls.maxHp} Hull • ${cls.escorts} Escort${cls.escorts === 1 ? '' : 's'}</div>
+      </div>
+      <span class="career-badge">${statusText}</span>
+    `;
+    careerListEl.appendChild(row);
+  });
+  careerOverlayEl.classList.remove('hidden');
 }
 
 function startEscortMission() {
@@ -1029,16 +1187,13 @@ function updateMerchant(dt) {
     state.merchant = null;
     state.gold += 400;
     state.xp += 60;
+    saveCareer();
     sfx.playFanfare();
     spawnParticles(new THREE.Vector3(h.dockX, 3.0, h.dockZ), 18, 0xffe066, [3, 8], [0.6, 1.2], 2, [0.5, 1.0]);
-    if (state.xp >= 100 && state.rankIdx < SHIP_CLASSES.length - 1) {
-      state.xp -= 100;
-      state.rankIdx += 1;
-      const cls = SHIP_CLASSES[state.rankIdx];
-      swapPlayerToClass(state.rankIdx, true);
-      showToast(`CONVOY SAFE! +400 GOLD • PROMOTED TO ${cls.rank}!`, 3600);
+    if (canPromoteNow()) {
+      showToast('CONVOY SAFE! +400 GOLD • 👑 PROMOTION READY AT PORT ROYAL!', 3600);
     } else {
-      showToast('MERCHANT CONVOY SAFE AT PORT ROYAL! +400 GOLD!', 3200);
+      showToast('MERCHANT CONVOY SAFE AT PORT ROYAL! +400 GOLD & +60 XP!', 3200);
     }
   }
 }
@@ -1150,10 +1305,6 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Digit1') triggerSkill('fullsail');
   if (e.code === 'Digit2') triggerSkill('repair');
   if (e.code === 'Digit3') triggerSkill('grapeshot');
-  if (e.code === 'Tab') {
-    e.preventDefault();
-    cyclePlayerShipClass();
-  }
 });
 window.addEventListener('keyup', (e) => {
   input.keys[e.code] = false;
@@ -1161,8 +1312,27 @@ window.addEventListener('keyup', (e) => {
 
 rankPillBtn.addEventListener('click', () => {
   sfx.unlock();
-  cyclePlayerShipClass();
+  openCareerLedger();
 });
+
+careerCloseBtn.addEventListener('click', () => {
+  state.shopOpen = false;
+  careerOverlayEl.classList.add('hidden');
+});
+
+careerResetBtn.addEventListener('click', () => {
+  localStorage.removeItem(SAVE_KEY);
+  state.rankIdx = 0;
+  state.xp = 0;
+  state.gold = 0;
+  state.wave = 1;
+  state.upgrades = { hull: 0, cannons: 0, speed: 0 };
+  state.shopOpen = false;
+  careerOverlayEl.classList.add('hidden');
+  startWave(1);
+});
+
+btnPromote.addEventListener('click', () => acceptPromotion());
 
 muteBtn.addEventListener('click', () => {
   sfx.unlock();
@@ -1284,8 +1454,8 @@ function swapPlayerToClass(classIdx, keepPose = true) {
 
   if (prev) scene.remove(prev.root);
 
-  const bonusHp = state.upgrades.hull * 40;
-  const speedMul = 1 + state.upgrades.speed * 0.12;
+  const bonusHp = state.upgrades.hull * 25;
+  const speedMul = 1 + state.upgrades.speed * 0.08;
   const totalHp = cls.maxHp + bonusHp;
 
   state.player = createShip({
@@ -1296,7 +1466,7 @@ function swapPlayerToClass(classIdx, keepPose = true) {
     yaw,
     maxHp: totalHp,
     maxSpeed: cls.maxSpeed * speedMul,
-    turnRate: cls.turnRate,
+    turnRate: cls.turnRate * speedMul,
     scale: 1.0,
     cannons: cls.cannons,
     broadsideRange: cls.broadsideRange,
@@ -1311,20 +1481,12 @@ function swapPlayerToClass(classIdx, keepPose = true) {
   updateHUD();
 }
 
-function cyclePlayerShipClass() {
-  if (!state.running || state.gameOver) return;
-  state.rankIdx = (state.rankIdx + 1) % SHIP_CLASSES.length;
-  const cls = SHIP_CLASSES[state.rankIdx];
-  swapPlayerToClass(state.rankIdx, true);
-  showToast(`FLAGSHIP: ${cls.name} (${cls.cannons * 2} GUNS)`, 2000);
-}
-
 // ============================================================================
 // WAVE / MISSION SETUP
 // ============================================================================
 function clearDynamicEntities() {
   if (state.player) scene.remove(state.player.root);
-  if (state.escort) scene.remove(state.escort.root);
+  state.escorts.forEach((e) => scene.remove(e.root));
   if (state.merchant) {
     scene.remove(state.merchant.root);
     state.merchant = null;
@@ -1335,6 +1497,7 @@ function clearDynamicEntities() {
   state.particles.forEach((p) => scene.remove(p.mesh));
   state.wakes.forEach((w) => scene.remove(w.mesh));
 
+  state.escorts = [];
   state.pirates = [];
   state.crates = [];
   state.projectiles = [];
@@ -1418,18 +1581,8 @@ function startWave(waveNum) {
   state.player.z = 26;
   state.player.root.position.set(0, 0, 26);
 
-  // Friendly Escort Sloop moored beside you at the harbor entrance
-  state.escort = createShip({
-    team: 'ally',
-    modelTemplate: assets.navalSloop,
-    x: -12,
-    z: 36,
-    yaw: 0,
-    maxHp: 95,
-    maxSpeed: 12.6,
-    turnRate: 1.5,
-    scale: 0.82,
-  });
+  // Spawn AI Escort fleet matching current naval rank (0 for Lieutenant, 1 for Commander, 2 for Capitán/Commodore)
+  spawnEscortFleet(0, 26);
 
   // Spawn distant pirate patrols across the open sea!
   spawnPiratePatrols(waveNum, state.bountyTarget);
@@ -1647,57 +1800,62 @@ function updatePlayer(dt) {
     p.arcs.starboard.fillMat.color.setHex(starboardHasTarget ? 0xffd25a : 0xe4e88a);
   }
 
+  const reloadTime = Math.max(1.2, 2.05 * (1 - state.upgrades.cannons * 0.10));
   if (portHasTarget && p.portCooldown <= 0) {
     fireBroadside(p, -1, false);
-    p.portCooldown = 2.05;
+    p.portCooldown = reloadTime;
   }
   if (starboardHasTarget && p.starboardCooldown <= 0) {
     fireBroadside(p, 1, false);
-    p.starboardCooldown = 2.05;
+    p.starboardCooldown = reloadTime;
   }
 }
 
-function updateEscort(dt) {
-  const e = state.escort;
+function updateEscorts(dt) {
   const p = state.player;
-  if (!e) return;
-  if (!e.alive) {
-    stepShip(e, dt, 0, 0);
-    return;
-  }
-
-  // Formation target based on fleet stance
+  if (!p) return;
   const fwdX = -Math.sin(p.yaw);
   const fwdZ = -Math.cos(p.yaw);
   const sideX = Math.cos(p.yaw);
   const sideZ = -Math.sin(p.yaw);
 
-  let tx, tz;
-  if (state.stance === 'LINE') {
-    tx = p.x - fwdX * 14 - sideX * 6;
-    tz = p.z - fwdZ * 14 - sideZ * 6;
-  } else {
-    // PROTECT: orbit tightly around player
-    const orbitA = state.time * 0.9;
-    tx = p.x + Math.cos(orbitA) * 14;
-    tz = p.z + Math.sin(orbitA) * 14;
-  }
-
-  const turn = steerTowardPoint(e, tx, tz);
-  stepShip(e, dt, turn, 1.0);
-
-  // Escort auto-fires at pirates in its broadsides
-  for (const enemy of state.pirates) {
-    if (!enemy.alive) continue;
-    if (isTargetInBroadside(e, enemy, -1) && e.portCooldown <= 0) {
-      fireBroadside(e, -1, false);
-      e.portCooldown = 2.4;
+  state.escorts.forEach((e, idx) => {
+    if (!e.alive) {
+      stepShip(e, dt, 0, 0);
+      return;
     }
-    if (isTargetInBroadside(e, enemy, 1) && e.starboardCooldown <= 0) {
-      fireBroadside(e, 1, false);
-      e.starboardCooldown = 2.4;
+
+    const side = idx % 2 === 0 ? -1 : 1;
+    let tx, tz;
+    if (state.docked) {
+      // Escorts hold station patiently outside the harbor mouth while you're moored
+      const holdA = state.time * 0.45 + idx * Math.PI;
+      tx = p.x + Math.cos(holdA) * 20;
+      tz = p.z - 22 + Math.sin(holdA) * 10;
+    } else if (state.stance === 'LINE') {
+      tx = p.x - fwdX * (15 + idx * 7) + sideX * side * 8;
+      tz = p.z - fwdZ * (15 + idx * 7) + sideZ * side * 8;
+    } else {
+      const orbitA = state.time * 0.85 + idx * Math.PI;
+      tx = p.x + Math.cos(orbitA) * 16;
+      tz = p.z + Math.sin(orbitA) * 16;
     }
-  }
+
+    const turn = steerTowardPoint(e, tx, tz);
+    stepShip(e, dt, turn, state.docked ? 0.55 : 1.0);
+
+    for (const enemy of state.pirates) {
+      if (!enemy.alive) continue;
+      if (isTargetInBroadside(e, enemy, -1) && e.portCooldown <= 0) {
+        fireBroadside(e, -1, false);
+        e.portCooldown = 2.4;
+      }
+      if (isTargetInBroadside(e, enemy, 1) && e.starboardCooldown <= 0) {
+        fireBroadside(e, 1, false);
+        e.starboardCooldown = 2.4;
+      }
+    }
+  });
 }
 
 function updatePirates(dt) {
@@ -1758,7 +1916,7 @@ function updatePirates(dt) {
 
     // Only fire when engaged!
     if (pir.aiState === 'ENGAGE') {
-      const targets = [state.player, state.escort, state.merchant].filter((s) => s && s.alive);
+      const targets = [state.player, ...state.escorts, state.merchant].filter((s) => s && s.alive);
       for (const t of targets) {
         if (isTargetInBroadside(pir, t, -1) && pir.portCooldown <= 0) {
           fireBroadside(pir, -1, false);
@@ -1789,7 +1947,7 @@ function updateProjectiles(dt) {
 
     // Check ship hits
     const targets = b.team === 'pirate'
-      ? [state.player, state.escort, state.merchant].filter((s) => s && s.alive)
+      ? [state.player, ...state.escorts, state.merchant].filter((s) => s && s.alive)
       : state.pirates.filter((s) => s.alive);
 
     for (const ship of targets) {
@@ -1867,16 +2025,21 @@ function updateParticlesAndWakes(dt) {
 function updateHUD() {
   const cls = SHIP_CLASSES[state.rankIdx];
   rankLabelEl.textContent = `${cls.rank} • ${cls.name}`;
-  xpBarFillEl.style.width = `${Math.min(100, Math.max(10, state.xp))}%`;
+  const xpPct = cls.promoXp > 0 ? Math.min(100, (state.xp / cls.promoXp) * 100) : 100;
+  xpBarFillEl.style.width = `${Math.max(6, xpPct)}%`;
 
-  const aliveAllies = (state.player?.alive ? 1 : 0) + (state.escort?.alive ? 1 : 0);
-  fleetValEl.textContent = `${aliveAllies}/2`;
+  const totalFleet = 1 + cls.escorts;
+  const aliveAllies = (state.player?.alive ? 1 : 0) + state.escorts.filter((e) => e.alive).length;
+  fleetValEl.textContent = `${aliveAllies}/${totalFleet}`;
   bountyValEl.textContent = state.contractComplete
     ? 'CLAIM AT PORT'
     : `${state.bountySunk}/${state.bountyTarget} SUNK`;
   goldBadgeEl.textContent = `🪙 ${state.gold}`;
 
-  if (state.unclaimedBounties > 0) {
+  if (canPromoteNow()) {
+    harborPromptEl.classList.remove('hidden');
+    harborPromptEl.textContent = '👑 PROMOTION READY — DOCK AT PORT ROYAL!';
+  } else if (state.unclaimedBounties > 0) {
     harborPromptEl.classList.remove('hidden');
     harborPromptEl.textContent = state.contractComplete
       ? '⚓ RETURN TO PORT ROYAL TO CLAIM BOUNTY!'
@@ -2024,10 +2187,11 @@ function drawRadar() {
     radarCtx.fillRect(rx - 2, ry - 2, 4, 4);
   }
 
-  // Escort ship (cyan dot)
-  if (state.escort && state.escort.alive) {
-    const rx = cx + (state.escort.x - p.x) * scale;
-    const ry = cy + (state.escort.z - p.z) * scale;
+  // Escort ships (cyan dots)
+  for (const esc of state.escorts) {
+    if (!esc.alive) continue;
+    const rx = cx + (esc.x - p.x) * scale;
+    const ry = cy + (esc.z - p.z) * scale;
     radarCtx.fillStyle = '#6cf0ff';
     radarCtx.beginPath();
     radarCtx.arc(rx, ry, 2.5, 0, Math.PI * 2);
@@ -2143,7 +2307,7 @@ function animate(ts) {
 
   if (state.running && !state.shopOpen) {
     updatePlayer(dt);
-    updateEscort(dt);
+    updateEscorts(dt);
     updateMerchant(dt);
     updatePirates(dt);
     updateHarborDock(dt);
@@ -2185,8 +2349,9 @@ async function init() {
     assets.island = island;
     assets.portRoyal = portRoyal;
 
+    loadCareer();
     buildIslands();
-    startWave(1);
+    startWave(state.wave);
     requestAnimationFrame(animate);
   } catch (err) {
     console.error('Failed to load GLB models:', err);
