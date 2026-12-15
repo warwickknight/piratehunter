@@ -1783,9 +1783,10 @@ function dockAtPortRoyal() {
   if (!h || !p || !p.alive) return;
 
   state.docked = true;
+  state.dockLockUntil = performance.now() + 900;
   h.canDock = false;
   p.speed = 0;
-  resetJoystick();
+  clearAllInputs();
   dockBarEl.classList.remove('hidden');
 
   // 1. Claim any unclaimed pirate bounties and completed Admiralty contract!
@@ -2688,6 +2689,7 @@ phoneShell.addEventListener('pointerdown', (e) => {
   sfx.unlock();
 
   if (state.docked && !state.shopOpen) {
+    if (performance.now() < (state.dockLockUntil || 0)) return;
     castOffFromPort();
   }
 
@@ -2764,7 +2766,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (hasOpenOverlay()) return;
   input.keys[e.code] = true;
-  if (state.docked && !state.shopOpen && ['KeyW', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+  if (state.docked && !state.shopOpen && !e.repeat && performance.now() >= (state.dockLockUntil || 0) && ['KeyW', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
     castOffFromPort();
   }
   if (e.code === 'Digit1') triggerSkill('fullsail');
