@@ -372,6 +372,7 @@ const SHIP_CLASSES = [
     maxSpeed: 13.0,
     turnRate: 1.42,
     cannons: 3,
+    chasers: 0,
     escorts: 0,
     promoXp: 240,
     promoGold: 500,
@@ -392,6 +393,7 @@ const SHIP_CLASSES = [
     maxSpeed: 12.2,
     turnRate: 1.26,
     cannons: 5,
+    chasers: 1,
     escorts: 1,
     promoXp: 450,
     promoGold: 1100,
@@ -412,6 +414,7 @@ const SHIP_CLASSES = [
     maxSpeed: 11.6,
     turnRate: 1.12,
     cannons: 7,
+    chasers: 2,
     escorts: 2,
     promoXp: 750,
     promoGold: 2000,
@@ -432,6 +435,7 @@ const SHIP_CLASSES = [
     maxSpeed: 10.6,
     turnRate: 0.96,
     cannons: 9,
+    chasers: 2,
     escorts: 2,
     promoXp: 0,
     promoGold: 0,
@@ -480,6 +484,9 @@ const state = {
   pirates: [],
   islands: [],
   forts: [],
+  towns: [],
+  traders: [],
+  townRaidTimer: 26,
   rescueRafts: [],
   reconBuoys: [],
   harbor: null,
@@ -676,6 +683,7 @@ const assets = {
   pirateGalleon: null,
   merchantShip: null,
   island: null,
+  coastalTown: null,
   pirateCove: null,
   volcanicAtoll: null,
   portRoyal: null,
@@ -1028,6 +1036,7 @@ function createShip({
   turnRate,
   scale = 1.0,
   cannons = 3,
+  chasers = 0,
   broadsideRange = 34,
   radius = 4.2,
   wakeOffset = 4.4,
@@ -1121,6 +1130,7 @@ function createShip({
     hp: maxHp,
     maxHp,
     cannons,
+    chasers,
     broadsideRange,
     wakeOffset,
     beamOffset,
@@ -1132,6 +1142,8 @@ function createShip({
     sinkTimer: 0,
     portCooldown: 0,
     starboardCooldown: 0,
+    bowCooldown: 0,
+    sternCooldown: 0,
     portReloadMax: 2.05,
     starboardReloadMax: 2.05,
     portHasTarget: false,
@@ -1545,6 +1557,57 @@ function updatePendingShots(dt) {
   }
 }
 
+function fireChasers(ship, dirSign) {
+  // dirSign: +1 = Bow Chasers (forward), -1 = Stern Chasers (aft)
+  if (!ship || !ship.alive || ship.chasers <= 0) return;
+  const fwdX = -Math.sin(ship.yaw);
+  const fwdZ = -Math.cos(ship.yaw);
+  const sideX = Math.cos(ship.yaw);
+  const sideZ = -Math.sin(ship.yaw);
+  const dirX = fwdX * dirSign;
+  const dirZ = fwdZ * dirSign;
+
+  const dmgMul = ship.team === 'player' ? (1 + state.upgrades.cannons * 0.12) : 1;
+  const dmg = Math.round(15 * dmgMul);
+  const count = ship.chasers;
+  sfx.playCannon(false, false);
+
+  for (let i = 0; i < count; i++) {
+    const lat = count === 1 ? 0 : (i === 0 ? -0.75 : 0.75);
+    const sx = ship.x + dirX * (ship.wakeOffset * 0.88) + sideX * lat;
+    const sz = ship.z + dirZ * (ship.wakeOffset * 0.88) + sideZ * lat;
+    const sy = ship.cannonY + 0.15;
+
+    spawnParticles(sx, sy, sz, 2, 0xffd26a, 1.4, 3.2, 0.14, 0.24, 2, 0.35, 0.65);
+    spawnParticles(sx + dirX * 0.6, sy, sz + dirZ * 0.6, 2, 0xe8edf0, 1.6, 3.6, 0.4, 0.75, 1.5, 0.5, 1.0);
+
+    const idx = acquireProjectileSlot();
+    const b = projectilePool[idx];
+    b.team = ship.team;
+    b.x = sx;
+    b.y = sy;
+    b.z = sz;
+    b.vx = dirX * 42 + fwdX * ship.speed * 0.25;
+    b.vy = 6.0 + Math.random() * 1.1;
+    b.vz = dirZ * 42 + fwdZ * ship.speed * 0.25;
+    b.dmg = dmg;
+    b.isChainShot = false;
+    b.life = 1.75;
+  }
+}
+
+function isTargetInChaserArc(shooter, target, dirSign) {
+  const dx = target.x - shooter.x;
+  const dz = target.z - shooter.z;
+  const dist = Math.hypot(dx, dz);
+  const maxR = shooter.broadsideRange * 1.15;
+  if (dist > maxR || dist < 4.5) return false;
+  const dirX = -Math.sin(shooter.yaw) * dirSign;
+  const dirZ = -Math.cos(shooter.yaw) * dirSign;
+  const dot = (dx * dirX + dz * dirZ) / dist;
+  return dot >= Math.cos(THREE.MathUtils.degToRad(20));
+}
+
 function fireBroadside(ship, side, isGrapeShot = false, isChainShot = false) {
   // side: +1 = starboard, -1 = port
   const fwdX = -Math.sin(ship.yaw);
@@ -1820,6 +1883,9 @@ function buildIslands() {
     if (f.friendlyFlag) scene.remove(f.friendlyFlag);
   });
   state.forts = [];
+  state.towns = [];
+  state.traders.forEach((tr) => scene.remove(tr.root));
+  state.traders = [];
   if (state.harbor) {
     scene.remove(state.harbor.mesh);
     scene.remove(state.harbor.dockZoneMesh);
@@ -1970,14 +2036,14 @@ function buildIslands() {
 
   // 2. Expanded Caribbean Archipelago (15 named islands, 3 Pirate Forts, Volcanic Atolls & Shipwreck Reef!)
   const layout = [
-    { name: 'EMERALD CAY',        x:  -76, z:  -22, scale: 1.65, rot: 1.1, kind: 'tropical' },
+    { name: 'EMERALD TOWN',       x:  -76, z:  -22, scale: 1.65, rot: 1.1, kind: 'town' },
     { name: 'RUM RUNNER REEF',    x:   80, z:  -14, scale: 1.50, rot: 3.6, kind: 'tropical' },
     { name: 'TORTUGA COVE',       x:  -18, z:  -98, scale: 1.75, rot: 2.7, kind: 'fort' },
     { name: 'SMUGGLER SHOALS',    x:   98, z: -112, scale: 1.65, rot: 0.9, kind: 'tropical' },
     { name: 'REEF OF SKULLS',     x: -135, z: -118, scale: 1.85, rot: 4.3, kind: 'fort' },
     { name: 'DEAD MAN ATOLL',     x:   18, z: -195, scale: 1.75, rot: 1.8, kind: 'volcanic' },
     { name: 'PALM BAY',           x: -145, z:   64, scale: 1.60, rot: 5.1, kind: 'tropical' },
-    { name: 'GOLDEN SHOALS',      x:  144, z:   78, scale: 1.70, rot: 2.9, kind: 'tropical' },
+    { name: 'GOLDEN HARBOR',      x:  144, z:   78, scale: 1.70, rot: 2.9, kind: 'town' },
     { name: 'WINDWARD KEY',       x:  -95, z: -215, scale: 1.55, rot: 0.2, kind: 'tropical' },
     { name: 'CORSAIR ROCK',       x:  132, z: -210, scale: 1.65, rot: 3.9, kind: 'volcanic' },
     { name: 'SIREN REEF',         x: -235, z:  -38, scale: 1.60, rot: 2.4, kind: 'volcanic' },
@@ -1989,7 +2055,11 @@ function buildIslands() {
 
   for (let idx = 0; idx < layout.length; idx++) {
     const cfg = layout[idx];
-    const tpl = cfg.kind === 'fort' ? assets.pirateCove : (cfg.kind === 'volcanic' ? assets.volcanicAtoll : assets.island);
+    const tpl = cfg.kind === 'fort'
+      ? assets.pirateCove
+      : (cfg.kind === 'volcanic'
+          ? assets.volcanicAtoll
+          : (cfg.kind === 'town' ? assets.coastalTown : assets.island));
     const mesh = tpl.clone(true);
     mesh.position.set(cfg.x, -0.1, cfg.z);
     mesh.scale.setScalar(cfg.scale);
@@ -2048,6 +2118,17 @@ function buildIslands() {
         hpBar,
         captureRing,
         friendlyFlag,
+      });
+    }
+    if (cfg.kind === 'town') {
+      state.towns.push({
+        name: cfg.name,
+        x: cfg.x,
+        z: cfg.z,
+        radius: islRadius,
+        underAttack: false,
+        raider: null,
+        smokeTimer: 0,
       });
     }
     if (cfg.shipwreck && assets.pirateSloop) {
@@ -3525,6 +3606,7 @@ function swapPlayerToClass(classIdx, keepPose = true) {
     turnRate: cls.turnRate * speedMul,
     scale: 1.0,
     cannons: cls.cannons,
+    chasers: cls.chasers || 0,
     broadsideRange: cls.broadsideRange,
     radius: cls.radius,
     wakeOffset: cls.wakeOffset,
@@ -3750,7 +3832,18 @@ function damageShip(ship, amount, hitX, hitY, hitZ, { isRaking = false, isChainS
       spawnSalvageCrate(ship.x, ship.z);
       const bountyWorth = ship.isBoss ? 2 : 1;
       state.unclaimedBounties += bountyWorth;
-      if (!ship.isConvoyRaider && !ship.isContractSpawn) {
+      if (ship.raidingTown) {
+        const town = ship.raidingTown;
+        town.underAttack = false;
+        town.raider = null;
+        state.gold += 120;
+        state.xp += 35;
+        saveCareer();
+        sfx.playCoins();
+        spawnDamagePopup(ship.x, 8.5, ship.z, 'TOWN SAVED! +120 🪙', 'heal');
+        showToast(`🛡 ${town.name} DEFENDED! +120 GOLD & +35 XP!`, 3000);
+      }
+      if (!ship.isConvoyRaider && !ship.isContractSpawn && !ship.raidingTown) {
         state.bountySunk += 1;
       }
       const pirateRes = recordContractEvent(CONTRACT_TYPES.PIRATE_HUNT, 1);
@@ -3910,6 +4003,8 @@ function stepShip(ship, dt, desiredTurn, speedMul = 1.0) {
   // Reload timers
   ship.portCooldown = Math.max(0, ship.portCooldown - dt);
   ship.starboardCooldown = Math.max(0, ship.starboardCooldown - dt);
+  ship.bowCooldown = Math.max(0, ship.bowCooldown - dt);
+  ship.sternCooldown = Math.max(0, ship.sternCooldown - dt);
   ship.ramCooldown = Math.max(0, ship.ramCooldown - dt);
 
   // Hit flash visual feedback
@@ -4063,6 +4158,31 @@ function updatePlayer(dt) {
       p.arcs.starboard.fillMat.color.setHex(0x6ec5de);
       p.arcs.starboard.edgeMat.opacity = 0.18 + stbdRatio * 0.24;
       p.arcs.starboard.edgeMat.color.setHex(0x9be5fa);
+    }
+  }
+
+  // Bow & Stern Chasers on larger warships (Brig, Frigate, Ship of the Line)!
+  if (p.chasers > 0) {
+    const chaserReload = Math.max(1.8, reloadTime * 1.35);
+    let bowTarget = false;
+    let sternTarget = false;
+    for (const enemy of state.pirates) {
+      if (!enemy.alive) continue;
+      if (isTargetInChaserArc(p, enemy, 1)) bowTarget = true;
+      if (isTargetInChaserArc(p, enemy, -1)) sternTarget = true;
+    }
+    for (const fort of state.forts) {
+      if (!fort.alive || fort.status !== 'hostile') continue;
+      if (isTargetInChaserArc(p, fort, 1)) bowTarget = true;
+      if (isTargetInChaserArc(p, fort, -1)) sternTarget = true;
+    }
+    if (bowTarget && p.bowCooldown <= 0) {
+      fireChasers(p, 1);
+      p.bowCooldown = chaserReload;
+    }
+    if (sternTarget && p.sternCooldown <= 0) {
+      fireChasers(p, -1);
+      p.sternCooldown = chaserReload;
     }
   }
 }
@@ -5156,6 +5276,37 @@ function drawRadar() {
     regionLabelEl.textContent = nearestRegion;
   }
 
+  // Small Colonial Towns on radar (white-teal house square; pulses orange when under pirate raid!)
+  for (const town of state.towns) {
+    const dx = town.x - p.x;
+    const dz = town.z - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d > radarRange) continue;
+    const rx = cx + dx * scale;
+    const ry = cy + dz * scale;
+    const raidPulse = town.underAttack && Math.sin(state.time * 8) > 0;
+    radarCtx.fillStyle = raidPulse ? '#ff8c2b' : '#dff6ff';
+    radarCtx.strokeStyle = town.underAttack ? '#ff3b30' : '#1b4965';
+    radarCtx.lineWidth = 1.4;
+    radarCtx.fillRect(rx - 3.5, ry - 3.5, 7, 7);
+    radarCtx.strokeRect(rx - 3.5, ry - 3.5, 7, 7);
+  }
+
+  // Ambient Friendly Merchant Trade Vessels (soft blue dots)
+  for (const tr of state.traders) {
+    if (!tr.alive) continue;
+    const dx = tr.x - p.x;
+    const dz = tr.z - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d > radarRange) continue;
+    const rx = cx + dx * scale;
+    const ry = cy + dz * scale;
+    radarCtx.fillStyle = '#7cd8ff';
+    radarCtx.beginPath();
+    radarCtx.arc(rx, ry, 2.4, 0, Math.PI * 2);
+    radarCtx.fill();
+  }
+
   // Forts on radar: RED = Hostile Pirate Fort, GOLD = Ready to Garrison, GREEN = Friendly Garrisoned Outpost!
   for (const fort of state.forts) {
     const dx = fort.x - p.x;
@@ -5798,6 +5949,118 @@ function resolveShipCollisions(dt) {
   }
 }
 
+function initAmbientTraders() {
+  state.traders.forEach((tr) => scene.remove(tr.root));
+  state.traders = [];
+  if (!assets.merchantShip || state.towns.length === 0) return;
+
+  const stops = [
+    { x: 0, z: 36 },
+    ...state.towns.map((t) => ({ x: t.x, z: t.z + t.radius + 14 })),
+  ];
+  for (let i = 0; i < 2; i++) {
+    const startStop = stops[i % stops.length];
+    const tr = createShip({
+      team: 'merchant',
+      modelTemplate: assets.merchantShip,
+      x: startStop.x + (i === 0 ? -18 : 18),
+      z: startStop.z - 14,
+      yaw: 0,
+      maxHp: 110,
+      maxSpeed: 6.4,
+      turnRate: 0.85,
+      scale: 0.88,
+      radius: 4.4,
+      wakeOffset: 4.8,
+      beamOffset: 2.0,
+    });
+    tr.isAmbientTrader = true;
+    tr.routeStops = stops;
+    tr.stopIdx = (i + 1) % stops.length;
+    state.traders.push(tr);
+  }
+}
+
+function updateTownsAndTraders(dt) {
+  // 1. Ambient Merchant Traders cruising trade routes between Port Royal & Coastal Towns
+  for (let i = 0; i < state.traders.length; i++) {
+    const tr = state.traders[i];
+    if (!tr.alive) {
+      stepShip(tr, dt, 0, 0);
+      continue;
+    }
+    const dest = tr.routeStops[tr.stopIdx];
+    let tx = dest.x;
+    let tz = dest.z;
+    if (Math.hypot(dest.x - tr.x, dest.z - tr.z) < 22) {
+      tr.stopIdx = (tr.stopIdx + 1) % tr.routeStops.length;
+    }
+    for (const isl of state.islands) {
+      if (isl.isHarborPart) continue;
+      const ix = tr.x - isl.x;
+      const iz = tr.z - isl.z;
+      const id = Math.hypot(ix, iz);
+      if (id < isl.radius + 16 && id > 0.1) {
+        tx += (ix / id) * 30;
+        tz += (iz / id) * 30;
+      }
+    }
+    const turn = steerTowardPoint(tr, tx, tz);
+    stepShip(tr, dt, turn, 1.0);
+  }
+
+  // 2. Periodic Pirate Raids on Coastal Towns!
+  if (state.towns.length > 0 && !state.docked) {
+    const anyRaid = state.towns.some((t) => t.underAttack);
+    if (!anyRaid) {
+      state.townRaidTimer -= dt;
+      if (state.townRaidTimer <= 0) {
+        state.townRaidTimer = 48;
+        const town = state.towns[Math.floor(Math.random() * state.towns.length)];
+        const ang = Math.random() * Math.PI * 2;
+        const rx = town.x + Math.cos(ang) * (town.radius + 26);
+        const rz = town.z + Math.sin(ang) * (town.radius + 26);
+        const raider = createShip({
+          team: 'pirate',
+          modelTemplate: assets.pirateSloop,
+          x: rx,
+          z: rz,
+          yaw: 0,
+          maxHp: 85,
+          maxSpeed: 9.8,
+          turnRate: 1.05,
+          scale: 0.98,
+        });
+        raider.patrolCenterX = town.x;
+        raider.patrolCenterZ = town.z;
+        raider.patrolRadius = town.radius + 22;
+        raider.raidingTown = town;
+        state.pirates.push(raider);
+        town.underAttack = true;
+        town.raider = raider;
+        showToast(`🔥 PIRATES RAIDING ${town.name}! DEFEND THE TOWN!`, 3400);
+      }
+    }
+  }
+
+  // Visual distress smoke rising from any town currently under pirate attack
+  for (let i = 0; i < state.towns.length; i++) {
+    const town = state.towns[i];
+    if (town.underAttack) {
+      if (!town.raider || !town.raider.alive) {
+        town.underAttack = false;
+        town.raider = null;
+        continue;
+      }
+      town.smokeTimer -= dt;
+      if (town.smokeTimer <= 0) {
+        town.smokeTimer = 0.55;
+        spawnParticles(town.x, 4.5, town.z, 2, 0x3b3d42, 0.8, 2.0, 0.8, 1.4, 3.0, 0.6, 1.2);
+      }
+    }
+  }
+}
+
 function animate(ts) {
   requestAnimationFrame(animate);
   if (resetClockOnNextFrame) {
@@ -5844,6 +6107,7 @@ function animate(ts) {
     updatePirates(dt);
     resolveShipCollisions(dt);
     updatePirateForts(dt);
+    updateTownsAndTraders(dt);
     updateHarborDock(dt);
     updateShoreFoam(state.time);
     updateWildlife(dt);
@@ -5874,7 +6138,7 @@ async function init() {
   showToast('LOADING 3D FLEET...', 5000);
   try {
     const base = import.meta.env.BASE_URL;
-    const [navalSloop, navalBrig, navalFrigate, shipOfTheLine, pirateSloop, pirateBrig, pirateGalleon, merchantShip, island, pirateCove, volcanicAtoll, portRoyal] = await Promise.all([
+    const [navalSloop, navalBrig, navalFrigate, shipOfTheLine, pirateSloop, pirateBrig, pirateGalleon, merchantShip, island, coastalTown, pirateCove, volcanicAtoll, portRoyal] = await Promise.all([
       loadGLB(`${base}models/naval_sloop.glb`),
       loadGLB(`${base}models/naval_brig.glb`),
       loadGLB(`${base}models/naval_frigate.glb`),
@@ -5884,6 +6148,7 @@ async function init() {
       loadGLB(`${base}models/pirate_galleon.glb`),
       loadGLB(`${base}models/merchant_ship.glb`, 'ship'),
       loadGLB(`${base}models/tropical_island.glb`, 'island'),
+      loadGLB(`${base}models/coastal_town_island.glb`, 'island'),
       loadGLB(`${base}models/pirate_cove_island.glb`, 'island'),
       loadGLB(`${base}models/volcanic_atoll.glb`, 'island'),
       loadGLB(`${base}models/port_royal_harbor.glb`, 'harbor'),
@@ -5897,6 +6162,7 @@ async function init() {
     assets.pirateGalleon = pirateGalleon;
     assets.merchantShip = merchantShip;
     assets.island = island;
+    assets.coastalTown = coastalTown;
     assets.pirateCove = pirateCove;
     assets.volcanicAtoll = volcanicAtoll;
     assets.portRoyal = portRoyal;
@@ -5906,6 +6172,7 @@ async function init() {
     factionSpanishBtn.classList.toggle('active', state.faction === 'spanish');
     buildIslands();
     initWildlife();
+    initAmbientTraders();
     startWave(state.wave, { reason: 'init' });
     spawnActiveContractObjectives();
     state.running = false; // Wait cleanly on the Title & Faction Select screen until player clicks SET SAIL!
