@@ -467,6 +467,7 @@ const state = {
   shopOpen: false,
   paused: false,
   docked: false,
+  combatMusicTimer: 0,
   stance: 'LINE', // 'LINE' | 'PROTECT'
   windAngle: THREE.MathUtils.degToRad(35),
   windChangeTimer: 28,
@@ -565,6 +566,87 @@ function canPromoteNow() {
   if (state.rankIdx >= SHIP_CLASSES.length - 1) return false;
   const cls = SHIP_CLASSES[state.rankIdx];
   return state.xp >= cls.promoXp && state.gold >= cls.promoGold;
+}
+
+function markCombatActivity(holdSeconds = 7.0) {
+  if (!state.running || state.docked || state.gameOver) return;
+  state.combatMusicTimer = Math.max(state.combatMusicTimer, holdSeconds);
+}
+
+function updateMusicState(dt = 0) {
+  if (dt > 0 && state.combatMusicTimer > 0) {
+    state.combatMusicTimer = Math.max(0, state.combatMusicTimer - dt);
+  }
+
+  if (state.gameOver) {
+    sfx.setMusicState('gameover', state.faction);
+    return;
+  }
+
+  const inMenuOrPort =
+    !state.running ||
+    state.docked ||
+    state.shopOpen ||
+    !titleOverlayEl.classList.contains('hidden') ||
+    !shopOverlayEl.classList.contains('hidden') ||
+    !careerOverlayEl.classList.contains('hidden');
+  if (inMenuOrPort) {
+    sfx.setMusicState('port', state.faction);
+    return;
+  }
+
+  const p = state.player;
+  let bossActive = false;
+  let hostileInRange = false;
+
+  if (p && p.alive) {
+    const broadsideCheckRange = p.broadsideRange * 1.15;
+    const bossNearbyRange = PIRATE_AGGRO_RANGE * 1.35;
+    const bossHoldRange = PIRATE_DISENGAGE_RANGE;
+
+    for (let i = 0; i < state.pirates.length; i++) {
+      const pir = state.pirates[i];
+      if (!pir.alive) continue;
+      const dist = Math.hypot(pir.x - p.x, pir.z - p.z);
+
+      if (pir.isBoss) {
+        if (dist <= bossNearbyRange || (pir.aiState === 'ENGAGE' && dist <= bossHoldRange)) {
+          bossActive = true;
+        }
+      }
+
+      if (dist <= broadsideCheckRange || (pir.aiState === 'ENGAGE' && dist <= p.broadsideRange + 16)) {
+        hostileInRange = true;
+      }
+    }
+
+    if (!hostileInRange) {
+      if (p.portHasTarget || p.starboardHasTarget) {
+        hostileInRange = true;
+      } else {
+        for (let i = 0; i < state.forts.length; i++) {
+          const f = state.forts[i];
+          if (!f.alive) continue;
+          if (Math.hypot(f.x - p.x, f.z - p.z) <= 58) {
+            hostileInRange = true;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  if (hostileInRange) {
+    state.combatMusicTimer = Math.max(state.combatMusicTimer, 6.5);
+  }
+
+  if (bossActive) {
+    sfx.setMusicState('boss', state.faction);
+  } else if (state.combatMusicTimer > 0) {
+    sfx.setMusicState('combat', state.faction);
+  } else {
+    sfx.setMusicState('patrol', state.faction);
+  }
 }
 
 // ============================================================================
@@ -1475,6 +1557,7 @@ function fireBroadside(ship, side, isGrapeShot = false, isChainShot = false) {
 
   if (ship.team === 'player' || Math.hypot(ship.x - (state.player?.x || 0), ship.z - (state.player?.z || 0)) < 90) {
     sfx.playCannon(isGrapeShot || ship.cannons >= 5, isChainShot);
+    markCombatActivity(ship.team === 'player' ? 7.5 : 6.5);
   }
 
   for (let idx = 0; idx < count; idx++) {
@@ -1985,11 +2068,13 @@ function dockAtPortRoyal() {
   if (!h || !p || !p.alive) return;
 
   state.docked = true;
+  state.combatMusicTimer = 0;
   state.dockLockUntil = performance.now() + 900;
   h.canDock = false;
   p.speed = 0;
   clearAllInputs();
   dockBarEl.classList.remove('hidden');
+  updateMusicState(0);
 
   // 1. Claim any unclaimed pirate bounties and completed Admiralty contract!
   let bountyGold = 0;
@@ -2021,7 +2106,7 @@ function dockAtPortRoyal() {
     const totalGold = bountyGold + claimedContract.rewardGold;
     const totalXp = bountyXp + claimedContract.rewardXp;
     spawnParticles(p.x, 3.2, p.z, 20, 0xffe066, 3, 8.5, 0.6, 1.2, 2.2, 0.5, 0.95);
-    sfx.playFanfare();
+    sfx.playShipBell();
     if (canPromoteNow()) {
       showToast(`BOUNTY + CONTRACT! +${totalGold} GOLD • 👑 PROMOTION READY!`, 3600);
     } else {
@@ -2029,7 +2114,7 @@ function dockAtPortRoyal() {
     }
   } else if (claimedContract) {
     spawnParticles(p.x, 3.2, p.z, 18, 0xffe066, 3, 8, 0.55, 1.15, 2.2, 0.45, 0.9);
-    sfx.playFanfare();
+    sfx.playShipBell();
     if (canPromoteNow()) {
       showToast(`CONTRACT CLAIMED! +${claimedContract.rewardGold} GOLD • 👑 PROMOTION READY!`, 3500);
     } else {
@@ -2040,7 +2125,11 @@ function dockAtPortRoyal() {
     }
   } else if (bountyGold > 0) {
     spawnParticles(p.x, 3.2, p.z, 16, 0xffe066, 3, 8, 0.55, 1.1, 2.2, 0.45, 0.9);
-    sfx.playCoins();
+    if (waveCompleted) {
+      sfx.playShipBell();
+    } else {
+      sfx.playCoins();
+    }
     if (canPromoteNow()) {
       showToast(`+${bountyGold} GOLD • 👑 PROMOTION READY IN DRYDOCK!`, 3400);
     } else {
@@ -2082,6 +2171,7 @@ function castOffFromPort() {
   state.shopOpen = false;
   dockBarEl.classList.add('hidden');
   shopOverlayEl.classList.add('hidden');
+  updateMusicState(0);
   if (state.player) {
     // Point gently out toward open sea (North) and give an initial push off the pier
     state.player.yaw = 0;
@@ -2341,7 +2431,7 @@ function claimActiveContract({ silent = false } = {}) {
     if (p) {
       spawnParticles(p.x, 3.2, p.z, 18, 0xffe066, 3, 8, 0.55, 1.15, 2.2, 0.45, 0.9);
     }
-    sfx.playFanfare();
+    sfx.playShipBell();
     if (canPromoteNow()) {
       showToast(`CONTRACT CLAIMED! +${claimed.rewardGold} GOLD • 👑 PROMOTION READY!`, 3500);
     } else {
@@ -2546,6 +2636,7 @@ function refreshShopUI() {
 
 function acceptPromotion() {
   if (!canPromoteNow()) return;
+  sfx.unlock();
   const cur = SHIP_CLASSES[state.rankIdx];
   state.xp = Math.max(0, state.xp - cur.promoXp);
   state.gold -= cur.promoGold;
@@ -2561,7 +2652,7 @@ function acceptPromotion() {
   if (state.harbor) {
     spawnEscortFleet(state.harbor.dockX, state.harbor.dockZ - 6);
   }
-  sfx.playFanfare();
+  sfx.playShipBell();
   refreshShopUI();
   updateHUD();
   showToast(`👑 PROMOTED TO ${next.rank}! COMMANDING ${next.name}!`, 3800);
@@ -2604,6 +2695,7 @@ function openCareerLedger() {
   careerOverlayEl.classList.remove('hidden');
   const card = careerOverlayEl.querySelector('.overlay-card');
   if (card) card.scrollTop = 0;
+  updateMusicState(0);
 }
 
 function startEscortMission() {
@@ -2648,7 +2740,7 @@ function updateMerchant(dt) {
     state.xp += 60;
     saveCareer();
     const contractRes = recordContractEvent(CONTRACT_TYPES.CONVOY_ESCORT, 1);
-    sfx.playFanfare();
+    sfx.playShipBell();
     spawnParticles(h.dockX, 3.0, h.dockZ, 18, 0xffe066, 3, 8, 0.6, 1.2, 2, 0.5, 1.0);
     if (contractRes?.completedNow) {
       showToast(
@@ -2713,19 +2805,21 @@ function updateSalvageCrates(dt) {
       p.hp = Math.min(p.maxHp, p.hp + heal);
       state.xp += 15;
       spawnParticles(c.x, 1.8, c.z, 8, 0xffe066, 2, 5, 0.4, 0.8, 2, 0.35, 0.65);
-      sfx.playCoins();
       const contractRes = recordContractEvent(CONTRACT_TYPES.SALVAGE_RECOVERY, 1);
       if (contractRes?.completedNow && state.activeContract) {
+        sfx.playShipBell();
         showToast(
           `CONTRACT COMPLETE: ${state.activeContract.title}! RETURN TO PORT ROYAL TO CLAIM`,
           3200
         );
       } else if (contractRes?.changed && state.activeContract) {
+        sfx.playCoins();
         showToast(
           `SALVAGE RECOVERED! +${heal} HULL • CONTRACT ${state.activeContract.progress}/${state.activeContract.target}`,
           2000
         );
       } else {
+        sfx.playCoins();
         showToast(`SALVAGE RECOVERED! +${heal} HULL`, 1600);
       }
     }
@@ -2784,6 +2878,7 @@ function pauseGame(reason = 'blur') {
     return;
   }
   state.paused = true;
+  sfx.setPaused(true);
   if (pauseDescEl) {
     pauseDescEl.textContent =
       reason === 'hidden'
@@ -2802,6 +2897,8 @@ function resumeGame() {
   if (!state.paused) return;
   state.paused = false;
   pauseOverlayEl.classList.add('hidden');
+  sfx.setPaused(false);
+  updateMusicState(0);
 }
 
 function isInteractiveHudTarget(target) {
@@ -2931,7 +3028,11 @@ window.addEventListener('blur', () => {
   pauseGame('blur');
 });
 window.addEventListener('pagehide', () => {
+  sfx.setHidden(true);
   pauseGame('hidden');
+});
+window.addEventListener('pageshow', () => {
+  sfx.setHidden(Boolean(document.hidden));
 });
 window.addEventListener('focus', () => {
   clearAllInputs();
@@ -2939,8 +3040,10 @@ window.addEventListener('focus', () => {
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    sfx.setHidden(true);
     pauseGame('hidden');
   } else {
+    sfx.setHidden(false);
     clearAllInputs();
     resetClockOnNextFrame = true;
   }
@@ -2989,6 +3092,7 @@ careerCloseBtn.addEventListener('click', () => {
   state.shopOpen = false;
   resetClockOnNextFrame = true;
   careerOverlayEl.classList.add('hidden');
+  updateMusicState(0);
 });
 
 careerResetBtn.addEventListener('click', () => {
@@ -3035,6 +3139,7 @@ drydockBtn.addEventListener('click', () => {
   shopOverlayEl.classList.remove('hidden');
   const card = shopOverlayEl.querySelector('.overlay-card');
   if (card) card.scrollTop = 0;
+  updateMusicState(0);
 });
 
 castoffBtn.addEventListener('click', () => {
@@ -3054,6 +3159,7 @@ shopCloseBtn.addEventListener('click', () => {
   state.shopOpen = false;
   resetClockOnNextFrame = true;
   shopOverlayEl.classList.add('hidden');
+  updateMusicState(0);
 });
 
 upgHullBtn.addEventListener('click', () => buyUpgrade('hull'));
@@ -3082,9 +3188,11 @@ function triggerSkill(name) {
   const sk = state.skills[name];
   if (!sk || sk.cd > 0) return;
 
+  sfx.unlock();
   sk.cd = sk.maxCd;
   if (name === 'fullsail') {
     sk.active = 5.0;
+    sfx.playBosunWhistle();
     showToast('FULL SAIL! SPEED BOOST', 1600);
   } else if (name === 'repair') {
     const heal = Math.round(state.player.maxHp * 0.35);
@@ -3112,12 +3220,16 @@ factionBritishBtn.addEventListener('click', () => {
   state.faction = 'british';
   factionBritishBtn.classList.add('active');
   factionSpanishBtn.classList.remove('active');
+  sfx.unlock();
+  updateMusicState(0);
 });
 
 factionSpanishBtn.addEventListener('click', () => {
   state.faction = 'spanish';
   factionSpanishBtn.classList.add('active');
   factionBritishBtn.classList.remove('active');
+  sfx.unlock();
+  updateMusicState(0);
 });
 
 titleStartBtn.addEventListener('click', () => {
@@ -3133,6 +3245,7 @@ titleStartBtn.addEventListener('click', () => {
     state.harbor.fortFlag.material.needsUpdate = true;
   }
   state.running = true;
+  updateMusicState(0);
   showToast(
     state.faction === 'spanish' ? 'SPANISH ARMADA COMMISSION ACTIVE!' : 'ROYAL NAVY COMMISSION ACTIVE!',
     2200
@@ -3140,6 +3253,7 @@ titleStartBtn.addEventListener('click', () => {
 });
 
 overlayBtnEl.addEventListener('click', () => {
+  sfx.unlock();
   overlayEl.classList.add('hidden');
   const won = Boolean(state.player && state.player.alive);
   startWave(won ? state.wave + 1 : 1, { reason: won ? 'wave' : 'defeat' });
@@ -3296,6 +3410,8 @@ function spawnPiratePatrols(waveNum, count) {
 function startWave(waveNum, { reason = 'wave' } = {}) {
   clearAllInputs();
   state.paused = false;
+  state.combatMusicTimer = 0;
+  sfx.setPaused(false);
   pauseOverlayEl.classList.add('hidden');
   resetClockOnNextFrame = true;
   clearDynamicEntities();
@@ -3352,6 +3468,9 @@ function startWave(waveNum, { reason = 'wave' } = {}) {
   updateHUD();
   updateEdgeIndicators();
   radarAccum = RADAR_UPDATE_INTERVAL;
+  if (reason !== 'init') {
+    updateMusicState(0);
+  }
 
   if (reason === 'init' && state.activeContract) {
     const c = state.activeContract;
@@ -3392,6 +3511,15 @@ function damageShip(ship, amount, hitX, hitY, hitZ, { isRaking = false, isChainS
   if (ship.team === 'pirate' && ship.aiState !== 'ENGAGE') {
     ship.aiState = 'ENGAGE';
   }
+  if (ship.team === 'player') {
+    markCombatActivity(7.5);
+  } else if (
+    ship.team === 'pirate' &&
+    state.player &&
+    Math.hypot(ship.x - state.player.x, ship.z - state.player.z) < 110
+  ) {
+    markCombatActivity(7.0);
+  }
 
   spawnParticles(hitX, hitY, hitZ, isRaking ? 9 : 5, 0xd8a86a, 3, 7, 0.35, 0.65, -14, 0.3, 0.65);
   spawnParticles(hitX, hitY, hitZ, isRaking ? 6 : 3, isRaking ? 0xffe066 : 0xffaa3b, 2, 5, 0.18, 0.32, 1, 0.35, 0.6);
@@ -3418,12 +3546,14 @@ function damageShip(ship, amount, hitX, hitY, hitZ, { isRaking = false, isChainS
 
       if (state.bountySunk >= state.bountyTarget && !state.contractComplete) {
         state.contractComplete = true;
+        sfx.playShipBell();
         if (contractRes?.completedNow && state.activeContract) {
           showToast('BOUNTY & CONTRACT COMPLETE! RETURN TO PORT ROYAL TO CLAIM!', 3400);
         } else {
           showToast(`ALL ${state.bountyTarget} PIRATES SUNK! RETURN TO PORT ROYAL TO CLAIM!`, 3200);
         }
       } else if (contractRes?.completedNow && state.activeContract) {
+        sfx.playShipBell();
         showToast(
           `CONTRACT COMPLETE: ${state.activeContract.title}! RETURN TO PORT ROYAL TO CLAIM!`,
           3400
@@ -3451,6 +3581,8 @@ function damageShip(ship, amount, hitX, hitY, hitZ, { isRaking = false, isChainS
       );
     } else if (ship.team === 'player' && !state.gameOver) {
       state.gameOver = true;
+      state.combatMusicTimer = 0;
+      updateMusicState(0);
       const lostContract = forfeitContractOnDefeat();
       resetJoystick();
       setTimeout(() => {
@@ -3931,6 +4063,7 @@ function updateProjectiles(dt) {
           spawnParticles(b.x, b.y, b.z, 6, 0x8a8275, 2, 6, 0.4, 0.75, -12, 0.4, 0.8);
           spawnDamagePopup(b.x, b.y + 4, b.z, `-${b.dmg}`);
           sfx.playHit();
+          markCombatActivity(6.5);
           if (fort.hp <= 0) {
             fort.alive = false;
             fort.hpBar.group.visible = false;
@@ -4942,6 +5075,7 @@ function updatePirateForts(dt) {
         b.life = 1.9;
         spawnParticles(b.x, b.y, b.z, 4, 0xffc864, 2, 5, 0.3, 0.6, 1.5, 0.6, 1.2);
         sfx.playCannon(true);
+        markCombatActivity(6.5);
       }
     }
   }
@@ -5278,6 +5412,9 @@ function resolveShipCollisions(dt) {
         // Foam spray + heavy ramming timber crunch SFX
         spawnParticles(hitX, 1.4, hitZ, 8, 0xeaf9ff, 2.5, 6.5, 0.35, 0.65, -10, 0.45, 0.85);
         sfx.playRam();
+        if (a.team === 'player' || b.team === 'player') {
+          markCombatActivity(7.5);
+        }
 
         if (dmgToB >= 6) {
           damageShip(b, dmgToB, hitX, 1.8, hitZ);
@@ -5333,6 +5470,7 @@ function animate(ts) {
 
   updateOcean(state.time);
   updateWeather(dt);
+  updateMusicState(state.running && !state.shopOpen ? dt : 0);
 
   if (state.running && !state.shopOpen) {
     updatePlayer(dt);
@@ -5404,7 +5542,9 @@ async function init() {
     initWildlife();
     startWave(state.wave, { reason: 'init' });
     state.running = false; // Wait cleanly on the Title & Faction Select screen until player clicks SET SAIL!
+    updateMusicState(0);
     if (document.hidden) {
+      sfx.setHidden(true);
       pauseGame('hidden');
     }
     requestAnimationFrame(animate);
