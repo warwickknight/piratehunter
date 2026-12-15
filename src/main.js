@@ -684,6 +684,8 @@ const assets = {
   merchantShip: null,
   island: null,
   coastalTown: null,
+  crescentBay: null,
+  reefCluster: null,
   pirateCove: null,
   volcanicAtoll: null,
   portRoyal: null,
@@ -1649,7 +1651,7 @@ function fireBroadside(ship, side, isGrapeShot = false, isChainShot = false) {
 // ============================================================================
 // OPEN-WORLD CARIBBEAN ARCHIPELAGO + PORT ROYAL HARBOR & FORT
 // ============================================================================
-const MAX_SHORE_FOAM = 32;
+const MAX_SHORE_FOAM = 64;
 const shoreFoamGeo = new THREE.RingGeometry(0.93, 1.07, 16);
 shoreFoamGeo.rotateX(-Math.PI / 2);
 const shoreFoamAlphaArray = new Float32Array(MAX_SHORE_FOAM);
@@ -2034,23 +2036,54 @@ function buildIslands() {
     }
   }
 
-  // 2. Expanded Caribbean Archipelago (15 named islands, 3 Pirate Forts, Volcanic Atolls & Shipwreck Reef!)
+  // 2. Hand-crafted Caribbean Island Clusters, Navigable Crescent Bays & Reef Straits!
   const layout = [
+    // Emerald Bay Cluster (West): Town + flanking reef cays forming a sheltered channel
     { name: 'EMERALD TOWN',       x:  -76, z:  -22, scale: 1.65, rot: 1.1, kind: 'town' },
-    { name: 'RUM RUNNER REEF',    x:   80, z:  -14, scale: 1.50, rot: 3.6, kind: 'tropical' },
-    { name: 'TORTUGA COVE',       x:  -18, z:  -98, scale: 1.75, rot: 2.7, kind: 'fort' },
-    { name: 'SMUGGLER SHOALS',    x:   98, z: -112, scale: 1.65, rot: 0.9, kind: 'tropical' },
-    { name: 'REEF OF SKULLS',     x: -135, z: -118, scale: 1.85, rot: 4.3, kind: 'fort' },
-    { name: 'DEAD MAN ATOLL',     x:   18, z: -195, scale: 1.75, rot: 1.8, kind: 'volcanic' },
-    { name: 'PALM BAY',           x: -145, z:   64, scale: 1.60, rot: 5.1, kind: 'tropical' },
+    { name: 'EMERALD TOWN',       x: -102, z:  -36, scale: 1.35, rot: 0.6, kind: 'reef' },
+    { name: 'EMERALD TOWN',       x:  -54, z:  -46, scale: 1.15, rot: 2.3, kind: 'reef' },
+
+    // Smuggler's Bay (Mid-West): Large navigable Crescent Bay Island with sheltered cove!
+    { name: 'SMUGGLERS BAY',      x: -165, z:  -12, scale: 1.35, rot: -0.5, kind: 'bay' },
+    { name: 'SMUGGLERS BAY',      x: -192, z:   18, scale: 1.25, rot: 1.8, kind: 'reef' },
+
+    // Rum Runner Strait (East-Central): Tropical island + sea-stack reef
+    { name: 'RUM RUNNER REEF',    x:   84, z:  -18, scale: 1.55, rot: 3.6, kind: 'tropical' },
+    { name: 'RUM RUNNER REEF',    x:  108, z:   -6, scale: 1.30, rot: 4.8, kind: 'reef' },
+
+    // Devil's Strait (North-Central): Tortuga Fort + flanking sea stacks
+    { name: 'TORTUGA COVE',       x:  -18, z: -102, scale: 1.75, rot: 2.7, kind: 'fort' },
+    { name: 'TORTUGA COVE',       x:   14, z: -116, scale: 1.20, rot: 1.2, kind: 'reef' },
+
+    // Crescent Lagoon (Northeast): Second huge navigable Crescent Bay + islets!
+    { name: 'CRESCENT LAGOON',    x:  142, z: -125, scale: 1.40, rot: 2.5, kind: 'bay' },
+    { name: 'CRESCENT LAGOON',    x:  106, z: -108, scale: 1.20, rot: 0.4, kind: 'reef' },
+
+    // Reef of Skulls Cluster (Northwest Pirate Stronghold)
+    { name: 'REEF OF SKULLS',     x: -135, z: -128, scale: 1.85, rot: 4.3, kind: 'fort' },
+    { name: 'REEF OF SKULLS',     x: -106, z: -146, scale: 1.25, rot: 3.0, kind: 'reef' },
+
+    // Dead Man Volcanic Atoll & Corsair Rock
+    { name: 'DEAD MAN ATOLL',     x:   18, z: -205, scale: 1.80, rot: 1.8, kind: 'volcanic' },
+    { name: 'DEAD MAN ATOLL',     x:   46, z: -192, scale: 1.15, rot: 5.1, kind: 'reef' },
+    { name: 'CORSAIR ROCK',       x:  142, z: -225, scale: 1.70, rot: 3.9, kind: 'volcanic' },
+
+    // Golden Harbor Cluster (Southeast): Coastal town + sandbar islets
     { name: 'GOLDEN HARBOR',      x:  144, z:   78, scale: 1.70, rot: 2.9, kind: 'town' },
-    { name: 'WINDWARD KEY',       x:  -95, z: -215, scale: 1.55, rot: 0.2, kind: 'tropical' },
-    { name: 'CORSAIR ROCK',       x:  132, z: -210, scale: 1.65, rot: 3.9, kind: 'volcanic' },
-    { name: 'SIREN REEF',         x: -235, z:  -38, scale: 1.60, rot: 2.4, kind: 'volcanic' },
-    { name: 'CRIMSON CAY',        x:  238, z:  -92, scale: 1.70, rot: 0.7, kind: 'tropical' },
-    { name: 'PELICAN SHOALS',     x: -185, z:  165, scale: 1.55, rot: 4.6, kind: 'tropical' },
+    { name: 'GOLDEN HARBOR',      x:  172, z:   58, scale: 1.35, rot: 1.4, kind: 'reef' },
+    { name: 'GOLDEN HARBOR',      x:  124, z:  104, scale: 1.20, rot: 4.1, kind: 'reef' },
+
+    // Southern & Outer Archipelago Landmarks
+    { name: 'PALM BAY',           x: -148, z:   88, scale: 1.65, rot: 5.1, kind: 'tropical' },
+    { name: 'PELICAN SHOALS',     x: -182, z:  165, scale: 1.55, rot: 4.6, kind: 'tropical' },
+    { name: 'PELICAN SHOALS',     x: -156, z:  180, scale: 1.25, rot: 2.0, kind: 'reef' },
+    { name: 'SIREN REEF',         x: -245, z:  -52, scale: 1.65, rot: 2.4, kind: 'volcanic' },
+    { name: 'CRIMSON CAY',        x:  248, z:  -88, scale: 1.75, rot: 0.7, kind: 'tropical' },
+    { name: 'CRIMSON CAY',        x:  224, z:  -68, scale: 1.30, rot: 3.3, kind: 'reef' },
+    { name: 'WINDWARD KEY',       x:  -95, z: -225, scale: 1.60, rot: 0.2, kind: 'tropical' },
     { name: 'SHIPWRECK COVE',     x: -220, z: -250, scale: 1.70, rot: 1.5, kind: 'tropical', shipwreck: true },
-    { name: 'BLACKBEARD BASTION', x:  195, z: -285, scale: 1.90, rot: 3.2, kind: 'fort' },
+    { name: 'SHIPWRECK COVE',     x: -194, z: -268, scale: 1.30, rot: 0.9, kind: 'reef' },
+    { name: 'BLACKBEARD BASTION', x:  198, z: -292, scale: 1.90, rot: 3.2, kind: 'fort' },
   ];
 
   for (let idx = 0; idx < layout.length; idx++) {
@@ -2059,13 +2092,50 @@ function buildIslands() {
       ? assets.pirateCove
       : (cfg.kind === 'volcanic'
           ? assets.volcanicAtoll
-          : (cfg.kind === 'town' ? assets.coastalTown : assets.island));
+          : (cfg.kind === 'town'
+              ? assets.coastalTown
+              : (cfg.kind === 'bay'
+                  ? assets.crescentBay
+                  : (cfg.kind === 'reef' ? assets.reefCluster : assets.island))));
     const mesh = tpl.clone(true);
     mesh.position.set(cfg.x, -0.1, cfg.z);
     mesh.scale.setScalar(cfg.scale);
     mesh.rotation.y = cfg.rot;
     scene.add(mesh);
-    const islRadius = (cfg.kind === 'fort' ? 7.9 : 7.4) * cfg.scale;
+
+    // Navigable Crescent Bay uses 3 rotated headland sub-colliders so players can sail right INSIDE the cove!
+    if (cfg.kind === 'bay') {
+      const s = cfg.scale;
+      const cosR = Math.cos(cfg.rot);
+      const sinR = Math.sin(cfg.rot);
+      const localParts = [
+        { lx: 0, lz: 7.4 * s, r: 9.2 * s },       // back spine
+        { lx: -10.5 * s, lz: 1.4 * s, r: 6.4 * s }, // west headland
+        { lx: 10.8 * s, lz: 1.0 * s, r: 6.2 * s },  // east headland
+      ];
+      localParts.forEach((pt, pi) => {
+        const wx = cfg.x + pt.lx * cosR + pt.lz * sinR;
+        const wz = cfg.z - pt.lx * sinR + pt.lz * cosR;
+        state.islands.push({
+          name: cfg.name,
+          mesh: pi === 0 ? mesh : null,
+          x: wx,
+          z: wz,
+          radius: pt.r,
+          isHarborPart: false,
+        });
+        lagoonZones.push({ x: wx, z: wz, radius: pt.r });
+        if (shoreFoamItems.length + 1 <= MAX_SHORE_FOAM) {
+          shoreFoamItems.push({ x: wx, z: wz, radius: pt.r * 0.96, rot: cfg.rot + pi, phase: (idx * 0.17 + pi * 0.33) % 1 });
+        }
+      });
+      // Sheltered turquoise lagoon water inside the crescent cove + hidden salvage chest!
+      lagoonZones.push({ x: cfg.x, z: cfg.z, radius: 10.5 * s });
+      spawnSalvageCrate(cfg.x, cfg.z);
+      continue;
+    }
+
+    const islRadius = (cfg.kind === 'fort' ? 7.9 : (cfg.kind === 'reef' ? 4.4 : 7.4)) * cfg.scale;
     state.islands.push({
       name: cfg.name,
       mesh,
@@ -6138,7 +6208,7 @@ async function init() {
   showToast('LOADING 3D FLEET...', 5000);
   try {
     const base = import.meta.env.BASE_URL;
-    const [navalSloop, navalBrig, navalFrigate, shipOfTheLine, pirateSloop, pirateBrig, pirateGalleon, merchantShip, island, coastalTown, pirateCove, volcanicAtoll, portRoyal] = await Promise.all([
+    const [navalSloop, navalBrig, navalFrigate, shipOfTheLine, pirateSloop, pirateBrig, pirateGalleon, merchantShip, island, coastalTown, crescentBay, reefCluster, pirateCove, volcanicAtoll, portRoyal] = await Promise.all([
       loadGLB(`${base}models/naval_sloop.glb`),
       loadGLB(`${base}models/naval_brig.glb`),
       loadGLB(`${base}models/naval_frigate.glb`),
@@ -6149,6 +6219,8 @@ async function init() {
       loadGLB(`${base}models/merchant_ship.glb`, 'ship'),
       loadGLB(`${base}models/tropical_island.glb`, 'island'),
       loadGLB(`${base}models/coastal_town_island.glb`, 'island'),
+      loadGLB(`${base}models/crescent_bay_island.glb`, 'island'),
+      loadGLB(`${base}models/reef_cluster.glb`, 'island'),
       loadGLB(`${base}models/pirate_cove_island.glb`, 'island'),
       loadGLB(`${base}models/volcanic_atoll.glb`, 'island'),
       loadGLB(`${base}models/port_royal_harbor.glb`, 'harbor'),
@@ -6163,6 +6235,8 @@ async function init() {
     assets.merchantShip = merchantShip;
     assets.island = island;
     assets.coastalTown = coastalTown;
+    assets.crescentBay = crescentBay;
+    assets.reefCluster = reefCluster;
     assets.pirateCove = pirateCove;
     assets.volcanicAtoll = volcanicAtoll;
     assets.portRoyal = portRoyal;
