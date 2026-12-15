@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>Pirate Hunter</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
@@ -58,10 +58,24 @@
         <button id="mute-btn" class="mute-btn" type="button" title="Toggle Sound">🔊</button>
       </div>
 
-      <!-- HARBOR RETURN PROMPT / DOCKED BAR -->
-      <div id="harbor-prompt" class="harbor-prompt hidden">⚓ RETURN TO PORT ROYAL TO CLAIM REWARD</div>
+      <!-- TOP-LEFT HARBOR PROMPT & COMPACT ADMIRALTY CONTRACT TRACKER -->
+      <div id="top-left-stack" class="top-left-stack">
+        <div id="harbor-prompt" class="harbor-prompt hidden">⚓ RETURN TO PORT ROYAL TO CLAIM REWARD</div>
+        <div id="contract-tracker" class="contract-tracker hidden" aria-live="polite">
+          <div class="ct-head">
+            <span id="ct-title" class="ct-title">⚔ CORSAIR SWEEP</span>
+            <span id="ct-count" class="ct-count">0/3</span>
+          </div>
+          <div id="ct-objective" class="ct-objective">Sink 3 pirate ships</div>
+          <div class="ct-bar-track">
+            <div id="ct-bar-fill" class="ct-bar-fill"></div>
+          </div>
+        </div>
+      </div>
+
       <div id="dock-bar" class="dock-bar hidden">
         <div class="dock-status">⚓ MOORED AT PORT ROYAL</div>
+        <button id="dock-claim-btn" class="dock-action-btn dock-claim-btn hidden" type="button">⚓ CLAIM CONTRACT REWARD</button>
         <div class="dock-actions">
           <button id="drydock-btn" class="dock-action-btn dock-shop-btn" type="button">🛠 DRYDOCK</button>
           <button id="castoff-btn" class="dock-action-btn dock-sail-btn" type="button">⛵ SET SAIL</button>
@@ -74,12 +88,36 @@
         <div id="region-label" class="region-label">PORT ROYAL</div>
       </div>
 
+      <!-- SCREEN-EDGE OFF-SCREEN TARGET INDICATORS -->
+      <div id="edge-indicators" class="edge-indicators" aria-hidden="true">
+        <div id="ind-pirate" class="edge-ind ind-pirate hidden">
+          <div class="edge-ind-arrow-wrap"><div class="edge-ind-arrow"></div></div>
+          <div class="edge-ind-core">
+            <span id="ind-pirate-icon" class="edge-ind-icon">☠</span>
+          </div>
+          <div id="ind-pirate-label" class="edge-ind-label">FOE</div>
+        </div>
+        <div id="ind-merchant" class="edge-ind ind-merchant hidden">
+          <div class="edge-ind-arrow-wrap"><div class="edge-ind-arrow"></div></div>
+          <div class="edge-ind-core">
+            <span class="edge-ind-icon">📦</span>
+          </div>
+          <div id="ind-merchant-label" class="edge-ind-label">CONVOY</div>
+        </div>
+        <div id="ind-port" class="edge-ind ind-port hidden">
+          <div class="edge-ind-arrow-wrap"><div class="edge-ind-arrow"></div></div>
+          <div class="edge-ind-core">
+            <span class="edge-ind-icon">⚓</span>
+          </div>
+          <div id="ind-port-label" class="edge-ind-label">PORT</div>
+        </div>
+      </div>
+
       <!-- FLOATING TOAST BANNER -->
       <div id="toast-banner" class="toast hidden"></div>
 
-      <!-- BOTTOM CONTROLS -->
-      <div id="bottom-hud">
-        <!-- Ship's Wheel Drag-to-Steer Joystick -->
+      <!-- FLOATING SHIP'S WHEEL LAYER -->
+      <div id="wheel-layer" class="wheel-layer" aria-hidden="true">
         <div id="wheel-zone" class="wheel-zone" aria-label="Steer Joystick">
           <div id="wheel-ring" class="wheel-ring">
             <svg id="wheel-svg" viewBox="0 0 100 100" class="wheel-svg">
@@ -95,18 +133,40 @@
             <div id="wheel-knob" class="wheel-knob"></div>
           </div>
         </div>
+      </div>
 
-        <!-- Fleet Stance Toggle -->
-        <div class="stance-toggle">
-          <button id="stance-line" class="stance-btn active" type="button">
-            <span class="stance-icon">▬ ▬ ▬</span>
-            <span class="stance-text">LINE</span>
-          </button>
-          <div class="stance-divider"></div>
-          <button id="stance-protect" class="stance-btn" type="button">
-            <span class="stance-icon">🛡</span>
-            <span class="stance-text">PROTECT</span>
-          </button>
+      <!-- BOTTOM CONTROLS -->
+      <div id="bottom-hud">
+        <div class="bottom-mid-col">
+          <!-- Per-Side Broadside Reload Feedback -->
+          <div id="broadside-hud" class="broadside-hud" aria-label="Broadside Reload Status">
+            <div id="bs-port" class="bs-side bs-port ready">
+              <div class="bs-tag">◀ PORT</div>
+              <div class="bs-track">
+                <div id="bs-port-fill" class="bs-fill"></div>
+              </div>
+            </div>
+            <div class="bs-ship-icon" aria-hidden="true">▲</div>
+            <div id="bs-stbd" class="bs-side bs-stbd ready">
+              <div class="bs-tag">STBD ▶</div>
+              <div class="bs-track">
+                <div id="bs-stbd-fill" class="bs-fill"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Fleet Stance Toggle -->
+          <div class="stance-toggle">
+            <button id="stance-line" class="stance-btn active" type="button">
+              <span class="stance-icon">▬ ▬ ▬</span>
+              <span class="stance-text">LINE</span>
+            </button>
+            <div class="stance-divider"></div>
+            <button id="stance-protect" class="stance-btn" type="button">
+              <span class="stance-icon">🛡</span>
+              <span class="stance-text">PROTECT</span>
+            </button>
+          </div>
         </div>
 
         <!-- Active Skill Buttons -->
@@ -149,6 +209,28 @@
             </div>
             <button id="btn-promote" class="promo-btn" type="button" disabled>EARN SERVICE XP TO PROMOTE</button>
           </div>
+
+          <!-- ADMIRALTY CONTRACTS BOARD -->
+          <div class="shop-section-row">
+            <div class="shop-section-label">ADMIRALTY CONTRACTS (OPTIONAL)</div>
+            <div id="contracts-completed-badge" class="contracts-count-badge">0 DONE</div>
+          </div>
+          <div id="active-contract-card" class="active-contract-card hidden">
+            <div class="ac-top">
+              <span id="ac-status-pill" class="ac-status-pill">ACTIVE ORDERS</span>
+              <span id="ac-reward" class="ac-reward">+180 🪙 • +40 XP</span>
+            </div>
+            <div id="ac-title" class="ac-title">⚔ Corsair Sweep</div>
+            <div id="ac-objective" class="ac-objective">Sink 2 pirate ships • 0/2</div>
+            <div class="ac-progress-track">
+              <div id="ac-progress-fill" class="ac-progress-fill"></div>
+            </div>
+            <div class="ac-actions">
+              <button id="btn-claim-contract" class="ac-btn ac-claim-btn hidden" type="button">⚓ CLAIM REWARD</button>
+              <button id="btn-abandon-contract" class="ac-btn ac-abandon-btn" type="button">ABANDON</button>
+            </div>
+          </div>
+          <div id="contract-board-list" class="contract-list"></div>
 
           <div class="shop-section-label">CURRENT SHIP REFITS (MAX LV 3)</div>
           <div class="shop-list">
@@ -195,6 +277,16 @@
             <button id="career-close-btn" class="overlay-btn" type="button">CLOSE</button>
             <button id="career-reset-btn" class="career-reset-btn" type="button">Reset Career</button>
           </div>
+        </div>
+      </div>
+
+      <!-- AUTO-PAUSE OVERLAY -->
+      <div id="pause-overlay" class="overlay pause-overlay hidden">
+        <div class="overlay-card pause-card">
+          <div class="overlay-badge">ALL HANDS HOLD</div>
+          <h1>VOYAGE PAUSED</h1>
+          <p id="pause-desc">Your fleet is holding position safely while you were away.</p>
+          <button id="pause-resume-btn" class="overlay-btn" type="button">RESUME VOYAGE</button>
         </div>
       </div>
 

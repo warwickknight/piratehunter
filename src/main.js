@@ -1,6 +1,14 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { sfx } from './audio.js';
+import {
+  CONTRACT_TYPES,
+  advanceContractProgress,
+  cloneOfferAsActive,
+  generateContractBoard,
+  getContractIcon,
+  sanitizeSavedContract,
+} from './contracts.js';
 
 // ============================================================================
 // DOM ELEMENTS
@@ -16,7 +24,13 @@ const windNeedleEl = document.getElementById('wind-needle');
 const windStatusEl = document.getElementById('wind-status');
 const goldBadgeEl = document.getElementById('gold-badge');
 const harborPromptEl = document.getElementById('harbor-prompt');
+const contractTrackerEl = document.getElementById('contract-tracker');
+const ctTitleEl = document.getElementById('ct-title');
+const ctCountEl = document.getElementById('ct-count');
+const ctObjectiveEl = document.getElementById('ct-objective');
+const ctBarFillEl = document.getElementById('ct-bar-fill');
 const dockBarEl = document.getElementById('dock-bar');
+const dockClaimBtn = document.getElementById('dock-claim-btn');
 const drydockBtn = document.getElementById('drydock-btn');
 const castoffBtn = document.getElementById('castoff-btn');
 const muteBtn = document.getElementById('mute-btn');
@@ -29,6 +43,16 @@ const promoStatsEl = document.getElementById('promo-stats');
 const promoXpReqEl = document.getElementById('promo-xp-req');
 const promoGoldReqEl = document.getElementById('promo-gold-req');
 const btnPromote = document.getElementById('btn-promote');
+const contractsCompletedBadgeEl = document.getElementById('contracts-completed-badge');
+const activeContractCardEl = document.getElementById('active-contract-card');
+const acStatusPillEl = document.getElementById('ac-status-pill');
+const acRewardEl = document.getElementById('ac-reward');
+const acTitleEl = document.getElementById('ac-title');
+const acObjectiveEl = document.getElementById('ac-objective');
+const acProgressFillEl = document.getElementById('ac-progress-fill');
+const btnClaimContract = document.getElementById('btn-claim-contract');
+const btnAbandonContract = document.getElementById('btn-abandon-contract');
+const contractBoardListEl = document.getElementById('contract-board-list');
 const upgHullBtn = document.getElementById('upg-hull');
 const upgHullSub = document.getElementById('upg-hull-sub');
 const upgHullCost = document.getElementById('upg-hull-cost');
@@ -50,6 +74,23 @@ const radarCanvas = document.getElementById('radar-canvas');
 const radarCtx = radarCanvas.getContext('2d');
 const regionLabelEl = document.getElementById('region-label');
 
+const indPirateEl = document.getElementById('ind-pirate');
+const indPirateArrowEl = indPirateEl.querySelector('.edge-ind-arrow-wrap');
+const indPirateLabelEl = document.getElementById('ind-pirate-label');
+const indMerchantEl = document.getElementById('ind-merchant');
+const indMerchantArrowEl = indMerchantEl.querySelector('.edge-ind-arrow-wrap');
+const indMerchantLabelEl = document.getElementById('ind-merchant-label');
+const indPortEl = document.getElementById('ind-port');
+const indPortArrowEl = indPortEl.querySelector('.edge-ind-arrow-wrap');
+const indPortLabelEl = document.getElementById('ind-port-label');
+
+const broadsideHudEl = document.getElementById('broadside-hud');
+const bsPortEl = document.getElementById('bs-port');
+const bsPortFillEl = document.getElementById('bs-port-fill');
+const bsStbdEl = document.getElementById('bs-stbd');
+const bsStbdFillEl = document.getElementById('bs-stbd-fill');
+
+const wheelLayer = document.getElementById('wheel-layer');
 const wheelZone = document.getElementById('wheel-zone');
 const wheelSvg = document.getElementById('wheel-svg');
 const wheelKnob = document.getElementById('wheel-knob');
@@ -63,6 +104,10 @@ const btnGrapeShot = document.getElementById('skill-grapeshot');
 const cdFullSail = document.getElementById('cd-fullsail');
 const cdRepair = document.getElementById('cd-repair');
 const cdGrapeShot = document.getElementById('cd-grapeshot');
+
+const pauseOverlayEl = document.getElementById('pause-overlay');
+const pauseDescEl = document.getElementById('pause-desc');
+const pauseResumeBtn = document.getElementById('pause-resume-btn');
 
 const overlayEl = document.getElementById('overlay');
 const overlayBadgeEl = document.getElementById('overlay-badge');
@@ -78,19 +123,19 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.12;
+renderer.toneMappingExposure = 1.15;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x3ba2bd);
-scene.fog = new THREE.Fog(0x4eb3cc, 150, 340);
+scene.background = new THREE.Color(0x46b3cc);
+scene.fog = new THREE.Fog(0x69cce0, 145, 335);
 
 const camera = new THREE.PerspectiveCamera(42, 9 / 19.2, 1, 520);
 
-// Warm sunlit miniature lighting
-const hemiLight = new THREE.HemisphereLight(0xdff7ff, 0x1b5e74, 0.95);
+// Warm sunlit miniature Caribbean lighting
+const hemiLight = new THREE.HemisphereLight(0xecfbff, 0x16556e, 0.98);
 scene.add(hemiLight);
 
-const sunLight = new THREE.DirectionalLight(0xfff4d6, 1.85);
+const sunLight = new THREE.DirectionalLight(0xffefc7, 1.95);
 sunLight.position.set(45, 78, 35);
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(1024, 1024);
@@ -105,13 +150,37 @@ sunLight.shadow.bias = -0.0005;
 scene.add(sunLight);
 scene.add(sunLight.target);
 
+let shellWidth = 390;
+let shellHeight = 844;
+const cachedSafeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
+
+function refreshSafeInsets() {
+  if (!wheelLayer) return;
+  const cs = window.getComputedStyle(wheelLayer);
+  cachedSafeInsets.top = parseFloat(cs.paddingTop) || 0;
+  cachedSafeInsets.right = parseFloat(cs.paddingRight) || 0;
+  cachedSafeInsets.bottom = parseFloat(cs.paddingBottom) || 0;
+  cachedSafeInsets.left = parseFloat(cs.paddingLeft) || 0;
+}
+
 function resize() {
   const rect = phoneShell.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+  shellWidth = rect.width;
+  shellHeight = rect.height;
+  refreshSafeInsets();
   renderer.setSize(rect.width, rect.height, false);
   camera.aspect = rect.width / rect.height;
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', resize);
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', resize);
+}
+if (typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(resize).observe(phoneShell);
+}
 resize();
 
 // ============================================================================
@@ -139,34 +208,118 @@ for (let i = 0; i < rawPos.count; i++) {
 
 // Convert to non-indexed for razor-sharp flat-shaded triangles
 const oceanGeo = rawOceanGeo.toNonIndexed();
+rawOceanGeo.dispose();
 const oceanPos = oceanGeo.attributes.position;
-const oceanBaseY = new Float32Array(oceanPos.count);
 const oceanColors = new Float32Array(oceanPos.count * 3);
 
-// Per-triangle subtle turquoise hue variation
-const cDeep = new THREE.Color(0x1f7f9e);
-const cMid = new THREE.Color(0x2a95b3);
-const cBright = new THREE.Color(0x3baec7);
+// Per-triangle turquoise-to-lagoon ocean palette (re-baked around coastlines in buildIslands)
+const cAbyss = new THREE.Color(0x136386);
+const cDeep = new THREE.Color(0x1b7a9c);
+const cMid = new THREE.Color(0x2694b4);
+const cBright = new THREE.Color(0x37b2ca);
+const cLagoon = new THREE.Color(0x4fd5cb);
+const cShoal = new THREE.Color(0x82eae0);
 const tmpCol = new THREE.Color();
 
-for (let i = 0; i < oceanPos.count; i += 3) {
-  const t = Math.random();
-  tmpCol.copy(t < 0.5 ? cDeep : cMid).lerp(cBright, Math.random() * 0.65);
-  for (let k = 0; k < 3; k++) {
-    oceanColors[(i + k) * 3] = tmpCol.r;
-    oceanColors[(i + k) * 3 + 1] = tmpCol.g;
-    oceanColors[(i + k) * 3 + 2] = tmpCol.b;
+function hashTri(triIdx, salt) {
+  const x = Math.sin(triIdx * 12.9898 + salt * 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+function bakeOceanDepthColors(lagoonZones = []) {
+  for (let i = 0; i < oceanPos.count; i += 3) {
+    const triIdx = i / 3;
+    const cx = (oceanPos.getX(i) + oceanPos.getX(i + 1) + oceanPos.getX(i + 2)) / 3;
+    const cz = (oceanPos.getZ(i) + oceanPos.getZ(i + 1) + oceanPos.getZ(i + 2)) / 3;
+
+    const t1 = hashTri(triIdx, 1.0);
+    const t2 = hashTri(triIdx, 2.0);
+    tmpCol.copy(t1 < 0.5 ? cDeep : cMid).lerp(cBright, t2 * 0.62);
+
+    // Gently deepen outer open-sea horizons for richer Caribbean depth grading
+    const openSeaT = THREE.MathUtils.smoothstep(Math.hypot(cx, cz), 150, 380);
+    if (openSeaT > 0) {
+      tmpCol.lerp(cAbyss, openSeaT * 0.42);
+    }
+
+    // Luminous aquamarine shallows around Port Royal bay & tropical islands
+    if (lagoonZones.length > 0) {
+      let minEdge = Infinity;
+      for (let s = 0; s < lagoonZones.length; s++) {
+        const zc = lagoonZones[s];
+        const edge = Math.hypot(cx - zc.x, cz - zc.z) - zc.radius;
+        if (edge < minEdge) minEdge = edge;
+      }
+      const lagoonT = 1 - THREE.MathUtils.smoothstep(minEdge, 1.5, 25.0);
+      if (lagoonT > 0) {
+        tmpCol.lerp(cLagoon, lagoonT * 0.78);
+      }
+      const shoalT = 1 - THREE.MathUtils.smoothstep(minEdge, -1.5, 7.5);
+      if (shoalT > 0) {
+        tmpCol.lerp(cShoal, shoalT * 0.45);
+      }
+    }
+
+    for (let k = 0; k < 3; k++) {
+      oceanColors[(i + k) * 3] = tmpCol.r;
+      oceanColors[(i + k) * 3 + 1] = tmpCol.g;
+      oceanColors[(i + k) * 3 + 2] = tmpCol.b;
+    }
+  }
+  const colorAttr = oceanGeo.attributes.color;
+  if (colorAttr) {
+    colorAttr.needsUpdate = true;
+  } else {
+    oceanGeo.setAttribute('color', new THREE.BufferAttribute(oceanColors, 3));
   }
 }
-oceanGeo.setAttribute('color', new THREE.BufferAttribute(oceanColors, 3));
+
+bakeOceanDepthColors();
 oceanGeo.computeVertexNormals();
+
+const oceanUniforms = {
+  uTime: { value: 0 },
+};
 
 const oceanMat = new THREE.MeshStandardMaterial({
   vertexColors: true,
   flatShading: true,
-  roughness: 0.58,
-  metalness: 0.05,
+  roughness: 0.48,
+  metalness: 0.08,
 });
+oceanMat.onBeforeCompile = (shader) => {
+  shader.uniforms.uTime = oceanUniforms.uTime;
+  shader.vertexShader = shader.vertexShader
+    .replace(
+      '#include <common>',
+      `#include <common>
+uniform float uTime;
+varying float vWaveH;`
+    )
+    .replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+float waveH = sin(position.x * 0.085 + uTime * 1.45) * 0.34 + cos(position.z * 0.095 + uTime * 1.15) * 0.28 + sin((position.x + position.z) * 0.055 - uTime * 0.9) * 0.2;
+transformed.y += waveH;
+vWaveH = waveH;`
+    );
+  shader.fragmentShader = shader.fragmentShader
+    .replace(
+      '#include <common>',
+      `#include <common>
+varying float vWaveH;`
+    )
+    .replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>
+float waveCrest = smoothstep(0.28, 0.78, vWaveH);
+float waveTrough = 1.0 - smoothstep(-0.68, 0.08, vWaveH);
+diffuseColor.rgb *= mix(1.0, 0.89, waveTrough);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.96, 0.99), waveCrest * 0.22);`
+    );
+};
+oceanMat.customProgramCacheKey = () => 'pirate-hunter-ocean-waves-v2';
+
 const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
 oceanMesh.receiveShadow = true;
 scene.add(oceanMesh);
@@ -180,13 +333,7 @@ function getWaveHeight(x, z, time) {
 }
 
 function updateOcean(time) {
-  for (let i = 0; i < oceanPos.count; i++) {
-    const x = oceanPos.getX(i);
-    const z = oceanPos.getZ(i);
-    oceanPos.setY(i, getWaveHeight(x, z, time));
-  }
-  oceanPos.needsUpdate = true;
-  oceanGeo.computeVertexNormals();
+  oceanUniforms.uTime.value = time;
 }
 
 // ============================================================================
@@ -291,11 +438,16 @@ const state = {
   bountySunk: 0,
   unclaimedBounties: 0,
   contractComplete: false,
+  activeContract: null,
+  contractBoard: [],
+  contractsCompleted: 0,
+  lastCompletedContractType: null,
   gold: 0,
   xp: 0,
   rankIdx: 0,
   upgrades: { hull: 0, cannons: 0, speed: 0 },
   shopOpen: false,
+  paused: false,
   docked: false,
   stance: 'LINE', // 'LINE' | 'PROTECT'
   windAngle: THREE.MathUtils.degToRad(35),
@@ -307,9 +459,6 @@ const state = {
   islands: [],
   harbor: null,
   crates: [],
-  projectiles: [],
-  particles: [],
-  wakes: [],
   skills: {
     fullsail: { cd: 0, maxCd: 12, active: 0 },
     repair: { cd: 0, maxCd: 16 },
@@ -327,6 +476,8 @@ function saveCareer() {
         gold: state.gold,
         wave: state.wave,
         upgrades: state.upgrades,
+        contractsCompleted: state.contractsCompleted,
+        activeContract: state.activeContract,
       })
     );
   } catch {
@@ -337,20 +488,52 @@ function saveCareer() {
 function loadCareer() {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
-    if (!raw) return;
-    const data = JSON.parse(raw);
-    if (typeof data.rankIdx === 'number') state.rankIdx = THREE.MathUtils.clamp(data.rankIdx, 0, SHIP_CLASSES.length - 1);
-    if (typeof data.xp === 'number') state.xp = Math.max(0, data.xp);
-    if (typeof data.gold === 'number') state.gold = Math.max(0, data.gold);
-    if (typeof data.wave === 'number') state.wave = Math.max(1, data.wave);
-    if (data.upgrades) {
-      state.upgrades.hull = THREE.MathUtils.clamp(data.upgrades.hull || 0, 0, MAX_REFIT_LEVEL);
-      state.upgrades.cannons = THREE.MathUtils.clamp(data.upgrades.cannons || 0, 0, MAX_REFIT_LEVEL);
-      state.upgrades.speed = THREE.MathUtils.clamp(data.upgrades.speed || 0, 0, MAX_REFIT_LEVEL);
+    if (!raw) {
+      refreshContractBoard();
+      return;
     }
+    const data = JSON.parse(raw);
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      refreshContractBoard();
+      return;
+    }
+    if (Number.isFinite(data.rankIdx)) {
+      state.rankIdx = THREE.MathUtils.clamp(Math.floor(data.rankIdx), 0, SHIP_CLASSES.length - 1);
+    }
+    if (Number.isFinite(data.xp)) state.xp = Math.max(0, Math.floor(data.xp));
+    if (Number.isFinite(data.gold)) state.gold = Math.max(0, Math.floor(data.gold));
+    if (Number.isFinite(data.wave)) state.wave = Math.max(1, Math.floor(data.wave));
+    if (data.upgrades && typeof data.upgrades === 'object') {
+      const hull = Number.isFinite(data.upgrades.hull) ? Math.floor(data.upgrades.hull) : 0;
+      const cannons = Number.isFinite(data.upgrades.cannons) ? Math.floor(data.upgrades.cannons) : 0;
+      const speed = Number.isFinite(data.upgrades.speed) ? Math.floor(data.upgrades.speed) : 0;
+      state.upgrades.hull = THREE.MathUtils.clamp(hull, 0, MAX_REFIT_LEVEL);
+      state.upgrades.cannons = THREE.MathUtils.clamp(cannons, 0, MAX_REFIT_LEVEL);
+      state.upgrades.speed = THREE.MathUtils.clamp(speed, 0, MAX_REFIT_LEVEL);
+    }
+    state.contractsCompleted = Number.isFinite(data.contractsCompleted)
+      ? Math.max(0, Math.floor(data.contractsCompleted))
+      : 0;
+    state.activeContract = sanitizeSavedContract(data.activeContract, state.wave, state.rankIdx);
+    refreshContractBoard();
   } catch {
-    // ignore parse errors
+    state.activeContract = null;
+    state.contractsCompleted = 0;
+    refreshContractBoard();
   }
+}
+
+function isActiveContractReadyToClaim() {
+  return Boolean(state.activeContract && state.activeContract.status === 'ready_to_claim');
+}
+
+function refreshContractBoard() {
+  state.contractBoard = generateContractBoard(
+    state.wave,
+    state.rankIdx,
+    state.contractsCompleted,
+    state.lastCompletedContractType
+  );
 }
 
 function canPromoteNow() {
@@ -386,28 +569,81 @@ const assets = {
   portRoyal: null,
 };
 
-function prepModel(rootObj) {
+function hasAncestorNamed(obj, targetName) {
+  let cur = obj;
+  while (cur) {
+    if (cur.name === targetName) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
+function prepModel(rootObj, kind = 'ship') {
+  const sailMatCache = new Map();
+  const flagMatCache = new Map();
+
   rootObj.traverse((child) => {
-    if (child.isMesh) {
-      child.castShadow = true;
-      child.receiveShadow = true;
-      const mats = Array.isArray(child.material) ? child.material : [child.material];
-      mats.forEach((m) => {
-        if (m) {
-          m.flatShading = true;
-          m.needsUpdate = true;
+    if (!child.isMesh) return;
+    child.castShadow = true;
+    child.receiveShadow = true;
+
+    const isSail = kind === 'ship' && hasAncestorNamed(child, 'Sails');
+    const isFlag = kind === 'ship' && hasAncestorNamed(child, 'Flag');
+    const isArray = Array.isArray(child.material);
+    const srcMats = isArray ? child.material : [child.material];
+
+    const outMats = srcMats.map((m) => {
+      if (!m) return m;
+      let targetMat = m;
+      if (isSail) {
+        if (!sailMatCache.has(m)) {
+          const cloned = m.clone();
+          cloned.flatShading = true;
+          if ('roughness' in cloned) cloned.roughness = Math.max(cloned.roughness ?? 0.8, 0.78);
+          if (cloned.color && cloned.emissive && cloned.emissive.r + cloned.emissive.g + cloned.emissive.b < 0.05) {
+            cloned.emissive.copy(cloned.color);
+            cloned.emissiveIntensity = 0.09;
+          }
+          cloned.needsUpdate = true;
+          sailMatCache.set(m, cloned);
         }
-      });
-    }
+        targetMat = sailMatCache.get(m);
+      } else if (isFlag) {
+        if (!flagMatCache.has(m)) {
+          const cloned = m.clone();
+          cloned.flatShading = true;
+          if ('roughness' in cloned) cloned.roughness = Math.max(cloned.roughness ?? 0.75, 0.72);
+          if (cloned.color && cloned.emissive && cloned.emissive.r + cloned.emissive.g + cloned.emissive.b < 0.05) {
+            cloned.emissive.copy(cloned.color);
+            cloned.emissiveIntensity = 0.18;
+          }
+          cloned.needsUpdate = true;
+          flagMatCache.set(m, cloned);
+        }
+        targetMat = flagMatCache.get(m);
+      } else {
+        targetMat.flatShading = true;
+        if ('roughness' in targetMat && (targetMat.metalness ?? 0) < 0.25) {
+          targetMat.roughness = Math.max(
+            targetMat.roughness ?? 0.75,
+            kind === 'ship' ? 0.56 : 0.72
+          );
+        }
+        targetMat.needsUpdate = true;
+      }
+      return targetMat;
+    });
+
+    child.material = isArray ? outMats : outMats[0];
   });
 }
 
-function loadGLB(url) {
+function loadGLB(url, kind = 'ship') {
   return new Promise((resolve, reject) => {
     gltfLoader.load(
       url,
       (gltf) => {
-        prepModel(gltf.scene);
+        prepModel(gltf.scene, kind);
         resolve(gltf.scene);
       },
       undefined,
@@ -468,18 +704,25 @@ function createBroadsideWedge(side, outerR = 34) {
 // ============================================================================
 // FLOATING 3D HEALTH BAR (FOR PIRATE & ESCORT SHIPS)
 // ============================================================================
+const hpBarBgGeo = new THREE.PlaneGeometry(5.6, 0.72);
+const hpBarBgMat = new THREE.MeshBasicMaterial({ color: 0x10202c, side: THREE.DoubleSide });
+const hpBarFillGeo = new THREE.PlaneGeometry(5.2, 0.44);
+hpBarFillGeo.translate(2.6, 0, 0); // anchor left edge
+const hpBarFillMats = new Map();
+
+function getHpBarFillMat(colorHex) {
+  let mat = hpBarFillMats.get(colorHex);
+  if (!mat) {
+    mat = new THREE.MeshBasicMaterial({ color: colorHex, side: THREE.DoubleSide });
+    hpBarFillMats.set(colorHex, mat);
+  }
+  return mat;
+}
+
 function createHealthBar(colorHex = 0xe8483c) {
   const group = new THREE.Group();
-  const bg = new THREE.Mesh(
-    new THREE.PlaneGeometry(5.6, 0.72),
-    new THREE.MeshBasicMaterial({ color: 0x10202c, side: THREE.DoubleSide })
-  );
-  const fillGeo = new THREE.PlaneGeometry(5.2, 0.44);
-  fillGeo.translate(2.6, 0, 0); // anchor left edge
-  const fill = new THREE.Mesh(
-    fillGeo,
-    new THREE.MeshBasicMaterial({ color: colorHex, side: THREE.DoubleSide })
-  );
+  const bg = new THREE.Mesh(hpBarBgGeo, hpBarBgMat);
+  const fill = new THREE.Mesh(hpBarFillGeo, getHpBarFillMat(colorHex));
   fill.position.set(-2.6, 0, 0.02);
   group.add(bg, fill);
   group.position.y = 11.2;
@@ -571,6 +814,10 @@ function createShip({
     sinkTimer: 0,
     portCooldown: 0,
     starboardCooldown: 0,
+    portReloadMax: 2.05,
+    starboardReloadMax: 2.05,
+    portHasTarget: false,
+    starboardHasTarget: false,
     wakeTimer: 0,
     hitFlash: 0,
     aiPhase: Math.random() * Math.PI * 2,
@@ -584,11 +831,110 @@ function createShip({
 }
 
 // ============================================================================
-// VFX: WAKE TRIANGLES, CANNONBALLS, SMOKE & WATER SPLASHES
+// VFX: POOLED INSTANCED WAKE TRIANGLES, CANNONBALLS, SMOKE & WATER SPLASHES
 // ============================================================================
+function enableInstancedAlpha(mat, cacheKey) {
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+attribute float aAlpha;
+varying float vAlpha;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+vAlpha = aAlpha;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying float vAlpha;`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+diffuseColor.a *= vAlpha;`
+      );
+  };
+  mat.customProgramCacheKey = () => cacheKey;
+}
+
+const MAX_WAKES = 180;
 const wakeGeo = new THREE.ConeGeometry(1.1, 2.2, 3);
 wakeGeo.rotateX(Math.PI / 2);
 wakeGeo.scale(1, 0.08, 1);
+const wakeAlphaArray = new Float32Array(MAX_WAKES);
+const wakeAlphaAttr = new THREE.InstancedBufferAttribute(wakeAlphaArray, 1);
+wakeAlphaAttr.setUsage(THREE.DynamicDrawUsage);
+wakeGeo.setAttribute('aAlpha', wakeAlphaAttr);
+
+const wakeMat = new THREE.MeshBasicMaterial({
+  color: 0xe6f8ff,
+  transparent: true,
+  opacity: 1.0,
+  depthWrite: false,
+});
+enableInstancedAlpha(wakeMat, 'pirate-hunter-instanced-alpha-basic-v1');
+
+const wakeMesh = new THREE.InstancedMesh(wakeGeo, wakeMat, MAX_WAKES);
+wakeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+wakeMesh.count = 0;
+wakeMesh.frustumCulled = false;
+scene.add(wakeMesh);
+const wakeMatrixArray = wakeMesh.instanceMatrix.array;
+
+const wakePool = Array.from({ length: MAX_WAKES }, () => ({
+  x: 0,
+  z: 0,
+  rotY: 0,
+  life: 0,
+  maxLife: 1.15,
+  vx: 0,
+  vz: 0,
+  baseScale: 1,
+}));
+let wakeCount = 0;
+
+function writeWakeInstance(index, w, sc, alpha) {
+  const off = index * 16;
+  const c = Math.cos(w.rotY);
+  const s = Math.sin(w.rotY);
+  wakeMatrixArray[off] = c * sc;
+  wakeMatrixArray[off + 1] = 0;
+  wakeMatrixArray[off + 2] = -s * sc;
+  wakeMatrixArray[off + 3] = 0;
+  wakeMatrixArray[off + 4] = 0;
+  wakeMatrixArray[off + 5] = 1;
+  wakeMatrixArray[off + 6] = 0;
+  wakeMatrixArray[off + 7] = 0;
+  wakeMatrixArray[off + 8] = s * sc;
+  wakeMatrixArray[off + 9] = 0;
+  wakeMatrixArray[off + 10] = c * sc;
+  wakeMatrixArray[off + 11] = 0;
+  wakeMatrixArray[off + 12] = w.x;
+  wakeMatrixArray[off + 13] = 0.14;
+  wakeMatrixArray[off + 14] = w.z;
+  wakeMatrixArray[off + 15] = 1;
+  wakeAlphaArray[index] = alpha;
+}
+
+function acquireWakeSlot() {
+  if (wakeCount < MAX_WAKES) {
+    return wakeCount++;
+  }
+  let oldestIdx = 0;
+  let minLife = wakePool[0].life;
+  for (let i = 1; i < MAX_WAKES; i++) {
+    if (wakePool[i].life < minLife) {
+      minLife = wakePool[i].life;
+      oldestIdx = i;
+    }
+  }
+  return oldestIdx;
+}
 
 function spawnWake(ship) {
   const fwdX = -Math.sin(ship.yaw);
@@ -596,68 +942,284 @@ function spawnWake(ship) {
   const sideX = Math.cos(ship.yaw);
   const sideZ = -Math.sin(ship.yaw);
 
-  for (const s of [-1, 1]) {
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0xe6f8ff,
-      transparent: true,
-      opacity: 0.65,
-      depthWrite: false,
-    });
-    const m = new THREE.Mesh(wakeGeo, mat);
-    m.position.set(
-      ship.x - fwdX * ship.wakeOffset + sideX * s * (ship.beamOffset * 0.52),
-      0.14,
-      ship.z - fwdZ * ship.wakeOffset + sideZ * s * (ship.beamOffset * 0.52)
-    );
-    m.rotation.y = ship.yaw + s * 0.35 + (Math.random() - 0.5) * 0.25;
-    const baseScale = 0.85 + Math.random() * 0.45;
-    m.scale.setScalar(baseScale);
-    scene.add(m);
-    state.wakes.push({
-      mesh: m,
-      mat,
-      life: 1.15,
-      maxLife: 1.15,
-      vx: sideX * s * 1.4,
-      vz: sideZ * s * 1.4,
-      baseScale,
-    });
+  for (let s = -1; s <= 1; s += 2) {
+    const idx = acquireWakeSlot();
+    const w = wakePool[idx];
+    w.x = ship.x - fwdX * ship.wakeOffset + sideX * s * (ship.beamOffset * 0.52);
+    w.z = ship.z - fwdZ * ship.wakeOffset + sideZ * s * (ship.beamOffset * 0.52);
+    w.rotY = ship.yaw + s * 0.35 + (Math.random() - 0.5) * 0.25;
+    w.life = 1.15;
+    w.maxLife = 1.15;
+    w.vx = sideX * s * 1.4;
+    w.vz = sideZ * s * 1.4;
+    w.baseScale = 0.85 + Math.random() * 0.45;
+    writeWakeInstance(idx, w, w.baseScale, 0.65);
   }
+  wakeMesh.count = wakeCount;
+  wakeMesh.instanceMatrix.needsUpdate = true;
+  wakeAlphaAttr.needsUpdate = true;
 }
 
+const MAX_PARTICLES = 360;
 const puffGeo = new THREE.IcosahedronGeometry(0.75, 0);
+const puffAlphaArray = new Float32Array(MAX_PARTICLES);
+const puffAlphaAttr = new THREE.InstancedBufferAttribute(puffAlphaArray, 1);
+puffAlphaAttr.setUsage(THREE.DynamicDrawUsage);
+puffGeo.setAttribute('aAlpha', puffAlphaAttr);
+
+const puffMat = new THREE.MeshStandardMaterial({
+  color: 0xffffff,
+  flatShading: true,
+  roughness: 0.9,
+  transparent: true,
+  opacity: 1.0,
+  depthWrite: false,
+});
+enableInstancedAlpha(puffMat, 'pirate-hunter-instanced-alpha-standard-v1');
+
+const particleMesh = new THREE.InstancedMesh(puffGeo, puffMat, MAX_PARTICLES);
+particleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+particleMesh.instanceColor = new THREE.InstancedBufferAttribute(
+  new Float32Array(MAX_PARTICLES * 3).fill(1),
+  3
+);
+particleMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+particleMesh.count = 0;
+particleMesh.frustumCulled = false;
+scene.add(particleMesh);
+const particleMatrixArray = particleMesh.instanceMatrix.array;
+const particleColorArray = particleMesh.instanceColor.array;
+const tmpParticleColor = new THREE.Color();
+
+const particlePool = Array.from({ length: MAX_PARTICLES }, () => ({
+  x: 0,
+  y: 0,
+  z: 0,
+  rx: 0,
+  ry: 0,
+  scale: 1,
+  vx: 0,
+  vy: 0,
+  vz: 0,
+  gravity: -9,
+  life: 0,
+  maxLife: 1,
+  grow: 0.4,
+  r: 1,
+  g: 1,
+  b: 1,
+}));
+let particleCount = 0;
+
+function writeParticleInstance(index, p, alpha) {
+  const off = index * 16;
+  const cx = Math.cos(p.rx);
+  const sx = Math.sin(p.rx);
+  const cy = Math.cos(p.ry);
+  const sy = Math.sin(p.ry);
+  const sc = p.scale;
+
+  particleMatrixArray[off] = cy * sc;
+  particleMatrixArray[off + 1] = sx * sy * sc;
+  particleMatrixArray[off + 2] = -cx * sy * sc;
+  particleMatrixArray[off + 3] = 0;
+  particleMatrixArray[off + 4] = 0;
+  particleMatrixArray[off + 5] = cx * sc;
+  particleMatrixArray[off + 6] = sx * sc;
+  particleMatrixArray[off + 7] = 0;
+  particleMatrixArray[off + 8] = sy * sc;
+  particleMatrixArray[off + 9] = -sx * cy * sc;
+  particleMatrixArray[off + 10] = cx * cy * sc;
+  particleMatrixArray[off + 11] = 0;
+  particleMatrixArray[off + 12] = p.x;
+  particleMatrixArray[off + 13] = p.y;
+  particleMatrixArray[off + 14] = p.z;
+  particleMatrixArray[off + 15] = 1;
+
+  const cOff = index * 3;
+  particleColorArray[cOff] = p.r;
+  particleColorArray[cOff + 1] = p.g;
+  particleColorArray[cOff + 2] = p.b;
+  puffAlphaArray[index] = alpha;
+}
+
+function acquireParticleSlot() {
+  if (particleCount < MAX_PARTICLES) {
+    return particleCount++;
+  }
+  let oldestIdx = 0;
+  let minLife = particlePool[0].life;
+  for (let i = 1; i < MAX_PARTICLES; i++) {
+    if (particlePool[i].life < minLife) {
+      minLife = particlePool[i].life;
+      oldestIdx = i;
+    }
+  }
+  return oldestIdx;
+}
+
+function spawnParticles(
+  x,
+  y,
+  z,
+  count,
+  colorHex,
+  speedMin,
+  speedMax,
+  lifeMin,
+  lifeMax,
+  gravity = -9,
+  sizeMin = 0.5,
+  sizeMax = 1.1
+) {
+  tmpParticleColor.setHex(colorHex);
+  const r = tmpParticleColor.r;
+  const g = tmpParticleColor.g;
+  const b = tmpParticleColor.b;
+  const speedSpan = speedMax - speedMin;
+  const lifeSpan = lifeMax - lifeMin;
+  const sizeSpan = sizeMax - sizeMin;
+  const grow = gravity >= 0 ? 1.4 : 0.4;
+
+  for (let i = 0; i < count; i++) {
+    const idx = acquireParticleSlot();
+    const p = particlePool[idx];
+    const ang = Math.random() * Math.PI * 2;
+    const spd = speedMin + Math.random() * speedSpan;
+    const life = lifeMin + Math.random() * lifeSpan;
+
+    p.x = x;
+    p.y = y;
+    p.z = z;
+    p.rx = 0;
+    p.ry = 0;
+    p.scale = sizeMin + Math.random() * sizeSpan;
+    p.vx = Math.cos(ang) * spd;
+    p.vy = (0.4 + Math.random() * 0.9) * spd;
+    p.vz = Math.sin(ang) * spd;
+    p.gravity = gravity;
+    p.life = life;
+    p.maxLife = life;
+    p.grow = grow;
+    p.r = r;
+    p.g = g;
+    p.b = b;
+    writeParticleInstance(idx, p, 0.92);
+  }
+
+  particleMesh.count = particleCount;
+  particleMesh.instanceMatrix.needsUpdate = true;
+  particleMesh.instanceColor.needsUpdate = true;
+  puffAlphaAttr.needsUpdate = true;
+}
+
+const MAX_PROJECTILES = 128;
 const ballGeo = new THREE.IcosahedronGeometry(0.36, 0);
 const ballMat = new THREE.MeshStandardMaterial({ color: 0x1a1e24, flatShading: true, roughness: 0.7 });
+const ballMesh = new THREE.InstancedMesh(ballGeo, ballMat, MAX_PROJECTILES);
+ballMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+ballMesh.castShadow = true;
+ballMesh.count = 0;
+ballMesh.frustumCulled = false;
+scene.add(ballMesh);
+const ballMatrixArray = ballMesh.instanceMatrix.array;
 
-function spawnParticles(pos, count, colorHex, speedRange, lifeRange, gravity = -9, sizeRange = [0.5, 1.1]) {
-  for (let i = 0; i < count; i++) {
-    const mat = new THREE.MeshStandardMaterial({
-      color: colorHex,
-      flatShading: true,
-      roughness: 0.9,
-      transparent: true,
-      opacity: 0.92,
-    });
-    const m = new THREE.Mesh(puffGeo, mat);
-    m.position.copy(pos);
-    const sz = sizeRange[0] + Math.random() * (sizeRange[1] - sizeRange[0]);
-    m.scale.setScalar(sz);
-    scene.add(m);
+const projectilePool = Array.from({ length: MAX_PROJECTILES }, () => ({
+  team: 'player',
+  x: 0,
+  y: 0,
+  z: 0,
+  vx: 0,
+  vy: 0,
+  vz: 0,
+  dmg: 0,
+  life: 0,
+}));
+let projectileCount = 0;
 
-    const ang = Math.random() * Math.PI * 2;
-    const spd = speedRange[0] + Math.random() * (speedRange[1] - speedRange[0]);
-    const life = lifeRange[0] + Math.random() * (lifeRange[1] - lifeRange[0]);
-    state.particles.push({
-      mesh: m,
-      mat,
-      vx: Math.cos(ang) * spd,
-      vy: (0.4 + Math.random() * 0.9) * spd,
-      vz: Math.sin(ang) * spd,
-      gravity,
-      life,
-      maxLife: life,
-      grow: gravity >= 0 ? 1.4 : 0.4,
-    });
+function acquireProjectileSlot() {
+  if (projectileCount < MAX_PROJECTILES) {
+    return projectileCount++;
+  }
+  let oldestIdx = 0;
+  let minLife = projectilePool[0].life;
+  for (let i = 1; i < MAX_PROJECTILES; i++) {
+    if (projectilePool[i].life < minLife) {
+      minLife = projectilePool[i].life;
+      oldestIdx = i;
+    }
+  }
+  return oldestIdx;
+}
+
+const MAX_PENDING_SHOTS = 96;
+const pendingShotPool = Array.from({ length: MAX_PENDING_SHOTS }, () => ({
+  ship: null,
+  fwdX: 0,
+  fwdZ: 0,
+  dirX: 0,
+  dirZ: 0,
+  yOff: 0,
+  dmg: 0,
+  isGrapeShot: false,
+  delay: 0,
+}));
+let pendingShotCount = 0;
+
+function launchCannonShot(ship, fwdX, fwdZ, dirX, dirZ, yOff, dmg, isGrapeShot) {
+  if (!ship || !ship.alive || state.gameOver) return;
+  const sx = ship.x + fwdX * yOff + dirX * ship.beamOffset;
+  const sz = ship.z + fwdZ * yOff + dirZ * ship.beamOffset;
+  const sy = ship.cannonY;
+
+  // Muzzle flash & smoke puff
+  spawnParticles(sx, sy, sz, 2, 0xffd26a, 1.5, 3.5, 0.14, 0.24, 2, 0.4, 0.7);
+  spawnParticles(sx + dirX * 0.6, sy, sz + dirZ * 0.6, 3, 0xe8edf0, 1.8, 4.2, 0.45, 0.85, 1.5, 0.6, 1.25);
+
+  const spread = isGrapeShot ? (Math.random() - 0.5) * 0.28 : (Math.random() - 0.5) * 0.08;
+  const ca = Math.cos(spread);
+  const sa = Math.sin(spread);
+  const vxDir = dirX * ca - dirZ * sa;
+  const vzDir = dirX * sa + dirZ * ca;
+  const shotSpeed = isGrapeShot ? 42 : 38;
+
+  const idx = acquireProjectileSlot();
+  const b = projectilePool[idx];
+  b.team = ship.team;
+  b.x = sx;
+  b.y = sy;
+  b.z = sz;
+  b.vx = vxDir * shotSpeed + fwdX * ship.speed * 0.25;
+  b.vy = 6.2 + Math.random() * 1.4;
+  b.vz = vzDir * shotSpeed + fwdZ * ship.speed * 0.25;
+  b.dmg = dmg;
+  b.life = 1.6;
+
+  const off = idx * 16;
+  ballMatrixArray[off + 12] = sx;
+  ballMatrixArray[off + 13] = sy;
+  ballMatrixArray[off + 14] = sz;
+  ballMesh.count = projectileCount;
+  ballMesh.instanceMatrix.needsUpdate = true;
+}
+
+function updatePendingShots(dt) {
+  let i = 0;
+  while (i < pendingShotCount) {
+    const s = pendingShotPool[i];
+    s.delay -= dt;
+    if (s.delay <= 0) {
+      launchCannonShot(s.ship, s.fwdX, s.fwdZ, s.dirX, s.dirZ, s.yOff, s.dmg, s.isGrapeShot);
+      s.ship = null;
+      pendingShotCount--;
+      if (i < pendingShotCount) {
+        const done = pendingShotPool[i];
+        pendingShotPool[i] = pendingShotPool[pendingShotCount];
+        pendingShotPool[pendingShotCount] = done;
+      }
+      continue;
+    }
+    i++;
   }
 }
 
@@ -669,11 +1231,6 @@ function fireBroadside(ship, side, isGrapeShot = false) {
   const dirZ = -Math.sin(ship.yaw) * side;
 
   const count = isGrapeShot ? ship.cannons + 2 : ship.cannons;
-  const offsets = [];
-  for (let i = 0; i < count; i++) {
-    const t = count === 1 ? 0 : (i / (count - 1)) - 0.5;
-    offsets.push(t * ship.cannonSpan);
-  }
   const dmgMul = ship.team === 'player' ? (1 + state.upgrades.cannons * 0.12) : 1;
   const dmg = Math.round((isGrapeShot ? 16 : (ship.team === 'player' ? 18 : 10)) * dmgMul);
 
@@ -681,45 +1238,253 @@ function fireBroadside(ship, side, isGrapeShot = false) {
     sfx.playCannon(isGrapeShot || ship.cannons >= 5);
   }
 
-  offsets.forEach((yOff, idx) => {
-    setTimeout(() => {
-      if (!ship.alive || state.gameOver) return;
-      const sx = ship.x + fwdX * yOff + dirX * ship.beamOffset;
-      const sz = ship.z + fwdZ * yOff + dirZ * ship.beamOffset;
-      const sy = ship.cannonY;
-
-      // Muzzle flash & smoke puff
-      spawnParticles(new THREE.Vector3(sx, sy, sz), 2, 0xffd26a, [1.5, 3.5], [0.14, 0.24], 2, [0.4, 0.7]);
-      spawnParticles(new THREE.Vector3(sx + dirX * 0.6, sy, sz + dirZ * 0.6), 3, 0xe8edf0, [1.8, 4.2], [0.45, 0.85], 1.5, [0.6, 1.25]);
-
-      const spread = isGrapeShot ? (Math.random() - 0.5) * 0.28 : (Math.random() - 0.5) * 0.08;
-      const ca = Math.cos(spread);
-      const sa = Math.sin(spread);
-      const vxDir = dirX * ca - dirZ * sa;
-      const vzDir = dirX * sa + dirZ * ca;
-      const shotSpeed = isGrapeShot ? 42 : 38;
-
-      const ball = new THREE.Mesh(ballGeo, ballMat);
-      ball.position.set(sx, sy, sz);
-      ball.castShadow = true;
-      scene.add(ball);
-
-      state.projectiles.push({
-        mesh: ball,
-        team: ship.team,
-        vx: vxDir * shotSpeed + fwdX * ship.speed * 0.25,
-        vy: 6.2 + Math.random() * 1.4,
-        vz: vzDir * shotSpeed + fwdZ * ship.speed * 0.25,
-        dmg,
-        life: 1.6,
-      });
-    }, idx * 55);
-  });
+  for (let idx = 0; idx < count; idx++) {
+    const t = count === 1 ? 0 : (idx / (count - 1)) - 0.5;
+    const yOff = t * ship.cannonSpan;
+    if (idx === 0) {
+      launchCannonShot(ship, fwdX, fwdZ, dirX, dirZ, yOff, dmg, isGrapeShot);
+    } else if (pendingShotCount < MAX_PENDING_SHOTS) {
+      const slot = pendingShotPool[pendingShotCount++];
+      slot.ship = ship;
+      slot.fwdX = fwdX;
+      slot.fwdZ = fwdZ;
+      slot.dirX = dirX;
+      slot.dirZ = dirZ;
+      slot.yOff = yOff;
+      slot.dmg = dmg;
+      slot.isGrapeShot = isGrapeShot;
+      slot.delay = idx * 0.055;
+    }
+  }
 }
 
 // ============================================================================
 // OPEN-WORLD CARIBBEAN ARCHIPELAGO + PORT ROYAL HARBOR & FORT
 // ============================================================================
+const MAX_SHORE_FOAM = 32;
+const shoreFoamGeo = new THREE.RingGeometry(0.93, 1.07, 16);
+shoreFoamGeo.rotateX(-Math.PI / 2);
+const shoreFoamAlphaArray = new Float32Array(MAX_SHORE_FOAM);
+const shoreFoamAlphaAttr = new THREE.InstancedBufferAttribute(shoreFoamAlphaArray, 1);
+shoreFoamAlphaAttr.setUsage(THREE.DynamicDrawUsage);
+shoreFoamGeo.setAttribute('aAlpha', shoreFoamAlphaAttr);
+
+const shoreFoamMat = new THREE.MeshBasicMaterial({
+  color: 0xeafcff,
+  transparent: true,
+  opacity: 1.0,
+  side: THREE.DoubleSide,
+  depthWrite: false,
+});
+enableInstancedAlpha(shoreFoamMat, 'pirate-hunter-instanced-alpha-basic-v1');
+
+const shoreFoamMesh = new THREE.InstancedMesh(shoreFoamGeo, shoreFoamMat, MAX_SHORE_FOAM);
+shoreFoamMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+shoreFoamMesh.count = 0;
+shoreFoamMesh.frustumCulled = false;
+scene.add(shoreFoamMesh);
+const shoreFoamMatrixArray = shoreFoamMesh.instanceMatrix.array;
+const shoreFoamItems = [];
+
+function updateShoreFoam(time) {
+  const count = shoreFoamItems.length;
+  if (count === 0) {
+    if (shoreFoamMesh.count !== 0) shoreFoamMesh.count = 0;
+    return;
+  }
+  for (let i = 0; i < count; i++) {
+    const item = shoreFoamItems[i];
+    const phase = (time * 0.25 + item.phase) % 1;
+    const sc = item.radius * (0.97 + phase * 0.24);
+    const alpha = Math.sin(phase * Math.PI) * 0.42;
+    const rotY = item.rot + phase * 0.12;
+    const c = Math.cos(rotY);
+    const s = Math.sin(rotY);
+    const off = i * 16;
+
+    shoreFoamMatrixArray[off] = c * sc;
+    shoreFoamMatrixArray[off + 1] = 0;
+    shoreFoamMatrixArray[off + 2] = -s * sc;
+    shoreFoamMatrixArray[off + 3] = 0;
+    shoreFoamMatrixArray[off + 4] = 0;
+    shoreFoamMatrixArray[off + 5] = 1;
+    shoreFoamMatrixArray[off + 6] = 0;
+    shoreFoamMatrixArray[off + 7] = 0;
+    shoreFoamMatrixArray[off + 8] = s * sc;
+    shoreFoamMatrixArray[off + 9] = 0;
+    shoreFoamMatrixArray[off + 10] = c * sc;
+    shoreFoamMatrixArray[off + 11] = 0;
+    shoreFoamMatrixArray[off + 12] = item.x;
+    shoreFoamMatrixArray[off + 13] = 0.16 + Math.sin(time * 1.4 + item.phase * 6.283) * 0.03;
+    shoreFoamMatrixArray[off + 14] = item.z;
+    shoreFoamMatrixArray[off + 15] = 1;
+    shoreFoamAlphaArray[i] = alpha;
+  }
+  shoreFoamMesh.count = count;
+  shoreFoamMesh.instanceMatrix.needsUpdate = true;
+  shoreFoamAlphaAttr.needsUpdate = true;
+}
+
+// Shared low-poly harbour lantern, lighthouse beam & channel buoy primitives
+const lanternCoreGeo = new THREE.IcosahedronGeometry(0.45, 0);
+const lanternCoreMat = new THREE.MeshBasicMaterial({ color: 0xfff0b0 });
+const harborLanternGlowMat = new THREE.MeshBasicMaterial({
+  color: 0xffc95c,
+  transparent: true,
+  opacity: 0.3,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+});
+const lighthouseBeamGeo = new THREE.ConeGeometry(3.2, 22, 6, 1, true);
+lighthouseBeamGeo.translate(0, -11, 0);
+lighthouseBeamGeo.rotateX(-Math.PI / 2);
+const lighthouseBeamMat = new THREE.MeshBasicMaterial({
+  color: 0xffe8a3,
+  transparent: true,
+  opacity: 0.095,
+  side: THREE.DoubleSide,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+});
+const buoyBaseGeo = new THREE.CylinderGeometry(0.92, 0.68, 0.72, 6);
+const buoyPostGeo = new THREE.CylinderGeometry(0.18, 0.24, 1.8, 6);
+const buoyPortMat = new THREE.MeshStandardMaterial({ color: 0xc24636, flatShading: true, roughness: 0.68 });
+const buoyStbdMat = new THREE.MeshStandardMaterial({ color: 0x2d8a68, flatShading: true, roughness: 0.68 });
+const buoyPostMat = new THREE.MeshStandardMaterial({ color: 0x5c3e24, flatShading: true, roughness: 0.78 });
+
+const bossRingGeo = new THREE.RingGeometry(5.6, 6.45, 16);
+bossRingGeo.rotateX(-Math.PI / 2);
+const bossRingMat = new THREE.MeshBasicMaterial({
+  color: 0xff5a3d,
+  transparent: true,
+  opacity: 0.45,
+  side: THREE.DoubleSide,
+  depthWrite: false,
+});
+
+function attachBossRing(ship) {
+  const ring = new THREE.Mesh(bossRingGeo, bossRingMat);
+  ring.position.y = 0.22;
+  ship.root.add(ring);
+  ship.bossRing = ring;
+}
+
+const tmpHarborBox = new THREE.Box3();
+const tmpHarborSize = new THREE.Vector3();
+const tmpHarborCenter = new THREE.Vector3();
+const tmpVert = new THREE.Vector3();
+
+function findHarborLighthouseAnchor(harborMesh) {
+  harborMesh.updateMatrixWorld(true);
+
+  let lanternMatch = null;
+  let lanternTopY = -Infinity;
+  let towerNamedMatch = null;
+  let towerNamedTopY = -Infinity;
+
+  harborMesh.traverse((child) => {
+    if (!child.name) return;
+    if (/(lantern|beacon|lamp)/i.test(child.name)) {
+      tmpHarborBox.setFromObject(child);
+      if (!tmpHarborBox.isEmpty() && tmpHarborBox.max.y > lanternTopY) {
+        lanternTopY = tmpHarborBox.max.y;
+        tmpHarborBox.getCenter(tmpHarborCenter);
+        lanternMatch = { x: tmpHarborCenter.x, y: tmpHarborCenter.y, z: tmpHarborCenter.z };
+      }
+    } else if (/lighthouse/i.test(child.name)) {
+      tmpHarborBox.setFromObject(child);
+      if (!tmpHarborBox.isEmpty() && tmpHarborBox.max.y > towerNamedTopY) {
+        towerNamedTopY = tmpHarborBox.max.y;
+        tmpHarborBox.getCenter(tmpHarborCenter);
+        const h = tmpHarborBox.max.y - tmpHarborBox.min.y;
+        towerNamedMatch = {
+          x: tmpHarborCenter.x,
+          y: tmpHarborBox.max.y - Math.min(1.5, h * 0.14),
+          z: tmpHarborCenter.z,
+        };
+      }
+    }
+  });
+  if (lanternMatch) return lanternMatch;
+  if (towerNamedMatch) return towerNamedMatch;
+
+  // Inspect individual meshes for tallest slender tower
+  let towerMatch = null;
+  let towerTopY = 8.0;
+  harborMesh.traverse((child) => {
+    if (!child.isMesh) return;
+    tmpHarborBox.setFromObject(child);
+    if (tmpHarborBox.isEmpty()) return;
+    tmpHarborBox.getSize(tmpHarborSize);
+    const footprint = Math.max(tmpHarborSize.x, tmpHarborSize.z);
+    if (tmpHarborBox.max.y > towerTopY && tmpHarborSize.y > 5.0 && footprint < 12.0) {
+      towerTopY = tmpHarborBox.max.y;
+      tmpHarborBox.getCenter(tmpHarborCenter);
+      towerMatch = {
+        x: tmpHarborCenter.x,
+        y: tmpHarborBox.max.y - Math.min(1.5, tmpHarborSize.y * 0.14),
+        z: tmpHarborCenter.z,
+      };
+    }
+  });
+  if (towerMatch) return towerMatch;
+
+  // Fallback for merged meshes: highest spire vertex cluster
+  let maxY = -Infinity;
+  harborMesh.traverse((child) => {
+    if (!child.isMesh || !child.geometry?.attributes?.position) return;
+    const pos = child.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      tmpVert.fromBufferAttribute(pos, i).applyMatrix4(child.matrixWorld);
+      if (tmpVert.y > maxY) maxY = tmpVert.y;
+    }
+  });
+  if (maxY < 9.0) return null;
+
+  let sumX = 0;
+  let sumZ = 0;
+  let count = 0;
+  harborMesh.traverse((child) => {
+    if (!child.isMesh || !child.geometry?.attributes?.position) return;
+    const pos = child.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      tmpVert.fromBufferAttribute(pos, i).applyMatrix4(child.matrixWorld);
+      if (tmpVert.y >= maxY - 1.6) {
+        sumX += tmpVert.x;
+        sumZ += tmpVert.z;
+        count++;
+      }
+    }
+  });
+  if (count === 0) return null;
+  return { x: sumX / count, y: maxY - 1.1, z: sumZ / count };
+}
+
+function createChannelBuoy(x, z, side) {
+  const grp = new THREE.Group();
+  grp.position.set(x, 0.15, z);
+
+  const base = new THREE.Mesh(buoyBaseGeo, side < 0 ? buoyPortMat : buoyStbdMat);
+  base.castShadow = true;
+  base.receiveShadow = true;
+  base.position.y = 0.25;
+
+  const post = new THREE.Mesh(buoyPostGeo, buoyPostMat);
+  post.castShadow = true;
+  post.position.y = 1.25;
+
+  const lamp = new THREE.Mesh(lanternCoreGeo, lanternCoreMat);
+  lamp.scale.setScalar(0.68);
+  lamp.position.y = 2.22;
+
+  const halo = new THREE.Mesh(lanternCoreGeo, harborLanternGlowMat);
+  halo.scale.setScalar(1.65);
+  halo.position.y = 2.22;
+
+  grp.add(base, post, lamp, halo);
+  return { group: grp, x, z, phase: side < 0 ? 0.4 : 2.3 };
+}
+
 function buildIslands() {
   state.islands.forEach((isl) => {
     if (isl.mesh) scene.remove(isl.mesh);
@@ -727,8 +1492,10 @@ function buildIslands() {
   if (state.harbor) {
     scene.remove(state.harbor.mesh);
     scene.remove(state.harbor.dockZoneMesh);
+    if (state.harbor.decorGroup) scene.remove(state.harbor.decorGroup);
   }
   state.islands = [];
+  shoreFoamItems.length = 0;
 
   // 1. Place the large Port Royal Harbor Island (Fort, Lighthouse, Docks) at (0, 74)
   const harborX = 0;
@@ -756,6 +1523,9 @@ function buildIslands() {
   });
   const outerRing = new THREE.Mesh(new THREE.RingGeometry(dockRadius - 1.1, dockRadius, 24), ringMat);
   outerRing.rotation.x = -Math.PI / 2;
+  const accentRing = new THREE.Mesh(new THREE.RingGeometry(dockRadius - 2.35, dockRadius - 2.0, 12), ringMat);
+  accentRing.rotation.x = -Math.PI / 2;
+  accentRing.position.y = 0.01;
   const innerDiscMat = new THREE.MeshBasicMaterial({
     color: 0xffe999,
     transparent: true,
@@ -765,8 +1535,39 @@ function buildIslands() {
   });
   const innerDisc = new THREE.Mesh(new THREE.CircleGeometry(dockRadius - 1.1, 24), innerDiscMat);
   innerDisc.rotation.x = -Math.PI / 2;
-  dockGrp.add(outerRing, innerDisc);
+  dockGrp.add(outerRing, accentRing, innerDisc);
   scene.add(dockGrp);
+
+  // Port Royal atmospheric decor: lighthouse beacon/beam + flanking harbor channel buoys
+  const decorGroup = new THREE.Group();
+  const buoys = [
+    createChannelBuoy(dockX - 13.0, dockZ + 1.5, -1),
+    createChannelBuoy(dockX + 13.0, dockZ + 1.5, 1),
+  ];
+  decorGroup.add(buoys[0].group, buoys[1].group);
+
+  let lighthouseBeamPivot = null;
+  const lighthousePos = findHarborLighthouseAnchor(harborMesh);
+  if (lighthousePos) {
+    const lanternCore = new THREE.Mesh(lanternCoreGeo, lanternCoreMat);
+    lanternCore.position.set(lighthousePos.x, lighthousePos.y, lighthousePos.z);
+    lanternCore.scale.setScalar(1.35);
+
+    const lanternHalo = new THREE.Mesh(lanternCoreGeo, harborLanternGlowMat);
+    lanternHalo.position.set(lighthousePos.x, lighthousePos.y, lighthousePos.z);
+    lanternHalo.scale.setScalar(3.3);
+
+    lighthouseBeamPivot = new THREE.Group();
+    lighthouseBeamPivot.position.set(lighthousePos.x, lighthousePos.y, lighthousePos.z);
+    const beamA = new THREE.Mesh(lighthouseBeamGeo, lighthouseBeamMat);
+    beamA.rotation.x = 0.16;
+    const beamB = new THREE.Mesh(lighthouseBeamGeo, lighthouseBeamMat);
+    beamB.rotation.set(-0.16, Math.PI, 0);
+    lighthouseBeamPivot.add(beamA, beamB);
+
+    decorGroup.add(lanternCore, lanternHalo, lighthouseBeamPivot);
+  }
+  scene.add(decorGroup);
 
   state.harbor = {
     mesh: harborMesh,
@@ -779,6 +1580,10 @@ function buildIslands() {
     berthYaw: -Math.PI / 2, // Moored neatly broadside parallel to the pier
     dockRadius,
     dockZoneMesh: dockGrp,
+    accentRing,
+    decorGroup,
+    buoys,
+    lighthouseBeamPivot,
     ringMat,
     innerDiscMat,
     canDock: false, // Becomes true once player leaves harbor area so we don't re-dock while casting off
@@ -792,6 +1597,28 @@ function buildIslands() {
     { name: 'PORT ROYAL', mesh: null, x: harborX + 15.2, z: harborZ - 3.5, radius: 7.5, isHarborPart: true },
     { name: 'PORT ROYAL', mesh: null, x: harborX, z: harborZ - 14.5, radius: 5.2, isHarborPart: true }
   );
+
+  // Coastlines for shallow aquamarine lagoon tinting & animated surf rings
+  const lagoonZones = [
+    { x: harborX, z: harborZ + 7.5, radius: 16.5 },
+    { x: harborX - 15.0, z: harborZ - 3.0, radius: 8.5 },
+    { x: harborX + 15.2, z: harborZ - 3.5, radius: 7.5 },
+    { x: harborX, z: harborZ - 15.0, radius: 11.5 }, // Sheltered aquamarine harbor bay around the pier
+  ];
+  const harborSurfShores = [
+    { x: harborX, z: harborZ + 7.5, radius: 16.2, rot: 0.2 },
+    { x: harborX - 15.0, z: harborZ - 3.0, radius: 8.4, rot: 1.4 },
+    { x: harborX + 15.2, z: harborZ - 3.5, radius: 7.4, rot: 2.6 },
+  ];
+  for (let i = 0; i < harborSurfShores.length; i++) {
+    const sh = harborSurfShores[i];
+    if (shoreFoamItems.length + 2 <= MAX_SHORE_FOAM) {
+      shoreFoamItems.push(
+        { x: sh.x, z: sh.z, radius: sh.radius, rot: sh.rot, phase: (i * 0.27) % 1 },
+        { x: sh.x, z: sh.z, radius: sh.radius, rot: sh.rot + 0.35, phase: (i * 0.27 + 0.5) % 1 }
+      );
+    }
+  }
 
   // 2. Scenic named Caribbean islands scattered across the open sea
   const layout = [
@@ -807,21 +1634,34 @@ function buildIslands() {
     { name: 'CORSAIR ROCK',     x:  132, z: -210, scale: 1.65, rot: 3.9 },
   ];
 
-  for (const cfg of layout) {
+  for (let idx = 0; idx < layout.length; idx++) {
+    const cfg = layout[idx];
     const mesh = assets.island.clone(true);
     mesh.position.set(cfg.x, -0.1, cfg.z);
     mesh.scale.setScalar(cfg.scale);
     mesh.rotation.y = cfg.rot;
     scene.add(mesh);
+    const islRadius = 7.4 * cfg.scale;
     state.islands.push({
       name: cfg.name,
       mesh,
       x: cfg.x,
       z: cfg.z,
-      radius: 7.4 * cfg.scale,
+      radius: islRadius,
       isHarborPart: false,
     });
+    lagoonZones.push({ x: cfg.x, z: cfg.z, radius: islRadius });
+    if (shoreFoamItems.length + 2 <= MAX_SHORE_FOAM) {
+      const basePhase = (idx * 0.19) % 1;
+      shoreFoamItems.push(
+        { x: cfg.x, z: cfg.z, radius: islRadius * 0.98, rot: cfg.rot, phase: basePhase },
+        { x: cfg.x, z: cfg.z, radius: islRadius * 0.98, rot: cfg.rot + 0.4, phase: (basePhase + 0.5) % 1 }
+      );
+    }
   }
+
+  bakeOceanDepthColors(lagoonZones);
+  updateShoreFoam(state.time);
 }
 
 function spawnEscortFleet(baseX, baseZ) {
@@ -855,44 +1695,76 @@ function dockAtPortRoyal() {
   state.docked = true;
   h.canDock = false;
   p.speed = 0;
+  resetJoystick();
   dockBarEl.classList.remove('hidden');
 
-  // 1. Claim any unclaimed pirate bounties!
+  // 1. Claim any unclaimed pirate bounties and completed Admiralty contract!
+  let bountyGold = 0;
+  let bountyXp = 0;
+  let waveCompleted = false;
   if (state.unclaimedBounties > 0) {
     const claimed = state.unclaimedBounties;
     state.unclaimedBounties = 0;
-    const goldEarned = claimed * 150 + (state.contractComplete ? 200 : 0);
-    const xpEarned = claimed * 35 + (state.contractComplete ? 30 : 0);
-    state.gold += goldEarned;
-    state.xp += xpEarned;
-    saveCareer();
+    waveCompleted = state.contractComplete;
+    bountyGold = claimed * 150 + (waveCompleted ? 200 : 0);
+    bountyXp = claimed * 35 + (waveCompleted ? 30 : 0);
+    state.gold += bountyGold;
+    state.xp += bountyXp;
 
-    spawnParticles(new THREE.Vector3(p.x, 3.2, p.z), 16, 0xffe066, [3, 8], [0.55, 1.1], 2.2, [0.45, 0.9]);
-    sfx.playCoins();
-
-    if (canPromoteNow()) {
-      showToast(`+${goldEarned} GOLD • 👑 PROMOTION READY IN DRYDOCK!`, 3400);
-    } else {
-      showToast(`BOUNTY CLAIMED! +${goldEarned} GOLD & +${xpEarned} XP`, 2800);
-    }
-
-    if (state.contractComplete) {
+    if (waveCompleted) {
       state.contractComplete = false;
       state.wave += 1;
       state.bountyTarget = 2 + state.wave;
       state.bountySunk = 0;
-      saveCareer();
       spawnPiratePatrols(state.wave, state.bountyTarget);
-      setTimeout(() => {
-        if (!state.gameOver) {
-          showToast(`NEW CONTRACT: HUNT ${state.bountyTarget} PIRATES ON RADAR`, 2800);
-        }
-      }, 3000);
+      refreshContractBoard();
+    }
+    saveCareer();
+  }
+
+  const claimedContract = claimActiveContract({ silent: true });
+
+  if (bountyGold > 0 && claimedContract) {
+    const totalGold = bountyGold + claimedContract.rewardGold;
+    const totalXp = bountyXp + claimedContract.rewardXp;
+    spawnParticles(p.x, 3.2, p.z, 20, 0xffe066, 3, 8.5, 0.6, 1.2, 2.2, 0.5, 0.95);
+    sfx.playFanfare();
+    if (canPromoteNow()) {
+      showToast(`BOUNTY + CONTRACT! +${totalGold} GOLD • 👑 PROMOTION READY!`, 3600);
+    } else {
+      showToast(`BOUNTY + CONTRACT CLAIMED! +${totalGold} GOLD & +${totalXp} XP`, 3200);
+    }
+  } else if (claimedContract) {
+    spawnParticles(p.x, 3.2, p.z, 18, 0xffe066, 3, 8, 0.55, 1.15, 2.2, 0.45, 0.9);
+    sfx.playFanfare();
+    if (canPromoteNow()) {
+      showToast(`CONTRACT CLAIMED! +${claimedContract.rewardGold} GOLD • 👑 PROMOTION READY!`, 3500);
+    } else {
+      showToast(
+        `CONTRACT CLAIMED: ${claimedContract.title}! +${claimedContract.rewardGold} GOLD & +${claimedContract.rewardXp} XP`,
+        3200
+      );
+    }
+  } else if (bountyGold > 0) {
+    spawnParticles(p.x, 3.2, p.z, 16, 0xffe066, 3, 8, 0.55, 1.1, 2.2, 0.45, 0.9);
+    sfx.playCoins();
+    if (canPromoteNow()) {
+      showToast(`+${bountyGold} GOLD • 👑 PROMOTION READY IN DRYDOCK!`, 3400);
+    } else {
+      showToast(`BOUNTY CLAIMED! +${bountyGold} GOLD & +${bountyXp} XP`, 2800);
     }
   } else if (canPromoteNow()) {
     showToast('👑 ADMIRALTY PROMOTION READY — OPEN DRYDOCK!', 2800);
   } else {
     showToast('MOORED AT PORT ROYAL HARBOR', 1800);
+  }
+
+  if (waveCompleted) {
+    setTimeout(() => {
+      if (!state.gameOver) {
+        showToast(`NEW PATROL BOUNTY: HUNT ${state.bountyTarget} PIRATES ON RADAR`, 2800);
+      }
+    }, 3200);
   }
 
   // 2. Full fleet repair & escort refit at the docks!
@@ -906,8 +1778,9 @@ function dockAtPortRoyal() {
     } else {
       state.escorts.forEach((e) => { e.hp = e.maxHp; });
     }
-    spawnParticles(new THREE.Vector3(p.x, 2.2, p.z), 10, 0x58eb85, [2, 5], [0.45, 0.9], 2, [0.4, 0.8]);
+    spawnParticles(p.x, 2.2, p.z, 10, 0x58eb85, 2, 5, 0.45, 0.9, 2, 0.4, 0.8);
   }
+  updateHUD();
 }
 
 function castOffFromPort() {
@@ -921,7 +1794,17 @@ function castOffFromPort() {
     state.player.yaw = 0;
     state.player.speed = state.player.maxSpeed * 0.45;
   }
-  showToast('WEIGH ANCHOR — SETTING SAIL!', 1500);
+  if (
+    state.activeContract &&
+    state.activeContract.status === 'active' &&
+    state.activeContract.type === CONTRACT_TYPES.CONVOY_ESCORT &&
+    !(state.merchant && state.merchant.alive)
+  ) {
+    spawnMerchantConvoy({ showLaunchToast: true });
+  } else {
+    showToast('WEIGH ANCHOR — SETTING SAIL!', 1500);
+  }
+  updateHUD();
 }
 
 function updateHarborDock(dt) {
@@ -931,8 +1814,8 @@ function updateHarborDock(dt) {
 
   h.repairCooldown = Math.max(0, h.repairCooldown - dt);
 
-  // Pulse the glowing dock ring brighter when player has bounties to claim!
-  const hasRewards = state.unclaimedBounties > 0;
+  // Pulse the glowing dock ring brighter when player has bounties or a completed contract to claim!
+  const hasRewards = state.unclaimedBounties > 0 || isActiveContractReadyToClaim();
   const pulse = 0.5 + 0.5 * Math.sin(state.time * (hasRewards ? 4.5 : 2.0));
   h.ringMat.opacity = state.docked ? 0.16 : (hasRewards ? 0.45 + pulse * 0.45 : 0.22 + pulse * 0.16);
   h.ringMat.color.setHex(hasRewards ? 0xffd54f : 0x8be2ff);
@@ -940,6 +1823,26 @@ function updateHarborDock(dt) {
   h.innerDiscMat.color.setHex(hasRewards ? 0xffe999 : 0x8be2ff);
   const sc = hasRewards && !state.docked ? 1.0 + pulse * 0.06 : 1.0;
   h.dockZoneMesh.scale.set(sc, 1, sc);
+  if (h.accentRing) {
+    h.accentRing.rotation.z += dt * (hasRewards ? 0.55 : 0.24);
+  }
+
+  // Animate Port Royal lighthouse beam, warm harbour lantern glow & bobbing channel buoys
+  const lanternPulse = 0.5 + 0.5 * Math.sin(state.time * 2.6);
+  harborLanternGlowMat.opacity = hasRewards ? 0.34 + lanternPulse * 0.18 : 0.22 + lanternPulse * 0.12;
+  lighthouseBeamMat.opacity = hasRewards ? 0.12 + lanternPulse * 0.04 : 0.08 + lanternPulse * 0.03;
+  if (h.lighthouseBeamPivot) {
+    h.lighthouseBeamPivot.rotation.y += dt * 0.55;
+  }
+  if (h.buoys) {
+    for (let i = 0; i < h.buoys.length; i++) {
+      const b = h.buoys[i];
+      const by = getWaveHeight(b.x, b.z, state.time) * 0.65;
+      b.group.position.y = by + 0.15;
+      b.group.rotation.z = Math.sin(state.time * 2.0 + b.phase) * 0.08;
+      b.group.rotation.x = Math.cos(state.time * 1.6 + b.phase) * 0.06;
+    }
+  }
 
   const dist = Math.hypot(p.x - h.dockX, p.z - h.dockZ);
 
@@ -985,130 +1888,51 @@ function updateHarborDock(dt) {
 }
 
 // ============================================================================
-// PORT ROYAL DRYDOCK REFITS, ADMIRALTY PROMOTION & ESCORT CONVOY MISSIONS
+// ADMIRALTY CONTRACT RUNTIME, DRYDOCK REFITS, PROMOTION & ESCORT MISSIONS
 // ============================================================================
-function getUpgradeCost(type) {
-  const base = type === 'cannons' ? 150 : 120;
-  const step = type === 'cannons' ? 90 : 80;
-  return base + state.upgrades[type] * step;
-}
-
-function refreshShopUI() {
-  const cur = SHIP_CLASSES[state.rankIdx];
-  shopShipHeadingEl.textContent = `${cur.name} REFIT & ADMIRALTY`;
-  shopGoldEl.textContent = `🪙 ${state.gold} GOLD`;
-
-  // Admiralty Promotion Card
-  if (state.rankIdx >= SHIP_CLASSES.length - 1) {
-    promoCardEl.style.display = 'block';
-    promoRankNameEl.textContent = 'COMMODORE (MAX RANK)';
-    promoStatsEl.textContent = 'You command the flagship Ship of the Line & Royal Squadron!';
-    promoXpReqEl.textContent = 'Service Complete';
-    promoGoldReqEl.textContent = '👑 Supreme Command';
-    btnPromote.disabled = true;
-    btnPromote.textContent = 'HIGHEST NAVAL RANK ACHIEVED';
-  } else {
-    const next = SHIP_CLASSES[state.rankIdx + 1];
-    const xpOk = state.xp >= cur.promoXp;
-    const goldOk = state.gold >= cur.promoGold;
-    const escortDelta = next.escorts - cur.escorts;
-    promoCardEl.style.display = 'block';
-    promoRankNameEl.textContent = `${next.rank} • ${next.name}`;
-    promoStatsEl.textContent = `${next.cannons * 2} Guns • ${next.maxHp} Hull${escortDelta > 0 ? ` • +${escortDelta} Escort` : ''}`;
-    promoXpReqEl.textContent = `XP: ${Math.min(state.xp, cur.promoXp)} / ${cur.promoXp}${xpOk ? ' ✓' : ''}`;
-    promoGoldReqEl.textContent = `Commission: 🪙 ${cur.promoGold}${goldOk ? ' ✓' : ''}`;
-    btnPromote.disabled = !(xpOk && goldOk);
-    if (xpOk && goldOk) {
-      btnPromote.textContent = `👑 ACCEPT COMMISSION: ${next.name}`;
-    } else if (!xpOk) {
-      btnPromote.textContent = `NEED ${cur.promoXp - state.xp} MORE SERVICE XP`;
-    } else {
-      btnPromote.textContent = `NEED 🪙 ${cur.promoGold - state.gold} MORE GOLD`;
-    }
+function spawnContractBoss() {
+  if (state.pirates.some((pir) => pir.alive && pir.isBoss)) return;
+  const px0 = state.player ? state.player.x : 0;
+  const pz0 = state.player ? state.player.z : 35;
+  let sx = 0;
+  let sz = -145;
+  for (let attempt = 0; attempt < 25; attempt++) {
+    const ang = (Math.random() - 0.5) * Math.PI * 1.4;
+    const dist = 140 + Math.random() * 85;
+    sx = THREE.MathUtils.clamp(px0 + Math.sin(ang) * dist, -ARENA_RADIUS + 40, ARENA_RADIUS - 40);
+    sz = THREE.MathUtils.clamp(pz0 - Math.cos(ang) * dist, -ARENA_RADIUS + 40, ARENA_RADIUS - 40);
+    const farFromPlayer = Math.hypot(sx - px0, sz - pz0) > 115;
+    const clearOfIslands = state.islands.every((isl) => Math.hypot(sx - isl.x, sz - isl.z) > isl.radius + 18);
+    if (farFromPlayer && clearOfIslands) break;
   }
 
-  // Per-ship capped refits (Max Lv 3)
-  const hLv = state.upgrades.hull;
-  const hCost = getUpgradeCost('hull');
-  upgHullSub.textContent = `Lv ${hLv}/${MAX_REFIT_LEVEL} • +25 Max HP`;
-  upgHullCost.textContent = hLv >= MAX_REFIT_LEVEL ? 'MAXED' : `🪙 ${hCost}`;
-  upgHullBtn.disabled = hLv >= MAX_REFIT_LEVEL || state.gold < hCost;
-
-  const cLv = state.upgrades.cannons;
-  const cCost = getUpgradeCost('cannons');
-  upgCannonsSub.textContent = `Lv ${cLv}/${MAX_REFIT_LEVEL} • +12% DMG & Faster Reload`;
-  upgCannonsCost.textContent = cLv >= MAX_REFIT_LEVEL ? 'MAXED' : `🪙 ${cCost}`;
-  upgCannonsBtn.disabled = cLv >= MAX_REFIT_LEVEL || state.gold < cCost;
-
-  const sLv = state.upgrades.speed;
-  const sCost = getUpgradeCost('speed');
-  upgSpeedSub.textContent = `Lv ${sLv}/${MAX_REFIT_LEVEL} • +8% Speed & Turn`;
-  upgSpeedCost.textContent = sLv >= MAX_REFIT_LEVEL ? 'MAXED' : `🪙 ${sCost}`;
-  upgSpeedBtn.disabled = sLv >= MAX_REFIT_LEVEL || state.gold < sCost;
-
-  btnStartEscort.disabled = Boolean(state.merchant && state.merchant.alive);
-}
-
-function acceptPromotion() {
-  if (!canPromoteNow()) return;
-  const cur = SHIP_CLASSES[state.rankIdx];
-  state.xp = Math.max(0, state.xp - cur.promoXp);
-  state.gold -= cur.promoGold;
-  state.rankIdx += 1;
-  // Reset per-ship refits for the brand-new larger vessel!
-  state.upgrades = { hull: 0, cannons: 0, speed: 0 };
-  saveCareer();
-
-  const next = SHIP_CLASSES[state.rankIdx];
-  swapPlayerToClass(state.rankIdx, true);
-  if (state.player) state.player.hp = state.player.maxHp;
-  if (state.harbor) {
-    spawnEscortFleet(state.harbor.dockX, state.harbor.dockZ - 6);
-  }
-  sfx.playFanfare();
-  refreshShopUI();
-  updateHUD();
-  showToast(`👑 PROMOTED TO ${next.rank}! COMMANDING ${next.name}!`, 3800);
-}
-
-function buyUpgrade(type) {
-  if (state.upgrades[type] >= MAX_REFIT_LEVEL) return;
-  const cost = getUpgradeCost(type);
-  if (state.gold < cost) return;
-  state.gold -= cost;
-  state.upgrades[type] += 1;
-  saveCareer();
-  sfx.playCoins();
-  swapPlayerToClass(state.rankIdx, true);
-  if (type === 'hull' && state.player) state.player.hp = state.player.maxHp;
-  refreshShopUI();
-  updateHUD();
-  showToast(`SHIP REFIT INSTALLED (LV ${state.upgrades[type]}/${MAX_REFIT_LEVEL})`, 1800);
-}
-
-function openCareerLedger() {
-  state.shopOpen = true;
-  careerListEl.innerHTML = '';
-  SHIP_CLASSES.forEach((cls, idx) => {
-    const row = document.createElement('div');
-    const isCur = idx === state.rankIdx;
-    const isUnlocked = idx < state.rankIdx;
-    row.className = `career-row${isCur ? ' current' : (isUnlocked ? ' unlocked' : '')}`;
-    const statusText = isCur ? 'ACTIVE' : (isUnlocked ? 'EARNED ✓' : 'LOCKED');
-    row.innerHTML = `
-      <div>
-        <div class="career-row-title">${cls.rank} • ${cls.name}</div>
-        <div class="career-row-sub">${cls.cannons * 2} Guns • ${cls.maxHp} Hull • ${cls.escorts} Escort${cls.escorts === 1 ? '' : 's'}</div>
-      </div>
-      <span class="career-badge">${statusText}</span>
-    `;
-    careerListEl.appendChild(row);
+  const waveNum = Math.max(2, state.wave);
+  const boss = createShip({
+    team: 'pirate',
+    modelTemplate: assets.pirateBrig,
+    x: sx,
+    z: sz,
+    yaw: Math.random() * Math.PI * 2,
+    maxHp: 185 + waveNum * 25,
+    maxSpeed: 9.2,
+    turnRate: 0.92,
+    scale: 1.04,
+    cannons: 5,
+    broadsideRange: 40,
+    radius: 5.6,
+    wakeOffset: 6.4,
+    beamOffset: 2.7,
+    cannonSpan: 5.2,
+    cannonY: 1.65,
   });
-  careerOverlayEl.classList.remove('hidden');
+  boss.isBoss = true;
+  boss.isContractSpawn = true;
+  attachBossRing(boss);
+  state.pirates.push(boss);
 }
 
-function startEscortMission() {
-  if (state.merchant && state.merchant.alive) return;
+function spawnMerchantConvoy({ showLaunchToast = true } = {}) {
+  if (state.merchant && state.merchant.alive) return false;
   if (state.merchant) scene.remove(state.merchant.root);
 
   // Spawn Merchant Convoy in northern waters sailing home to Port Royal!
@@ -1149,10 +1973,352 @@ function startEscortMission() {
     state.pirates.push(raider);
   }
 
+  sfx.playFanfare();
+  if (showLaunchToast) {
+    showToast('ESCORT DUTY: MEET MERCHANT CONVOY (BLUE ON RADAR)!', 3200);
+  }
+  return true;
+}
+
+function ensureActiveContractEntities({ launchConvoyIfDocked = false } = {}) {
+  const c = state.activeContract;
+  if (!c || c.status !== 'active') return;
+  if (c.type === CONTRACT_TYPES.BOSS_HUNT) {
+    spawnContractBoss();
+  } else if (c.type === CONTRACT_TYPES.CONVOY_ESCORT && (!state.docked || launchConvoyIfDocked)) {
+    spawnMerchantConvoy({ showLaunchToast: false });
+  }
+}
+
+function acceptContractOffer(offerId) {
+  if (isActiveContractReadyToClaim()) {
+    showToast('CLAIM YOUR COMPLETED CONTRACT FIRST!', 2200);
+    return;
+  }
+  const offer = state.contractBoard.find((o) => o.id === offerId);
+  if (!offer) return;
+  if (state.activeContract && state.activeContract.id === offer.id) return;
+
+  const prevTitle = state.activeContract ? state.activeContract.title : null;
+  state.activeContract = cloneOfferAsActive(offer);
+  saveCareer();
+
+  if (state.activeContract.type === CONTRACT_TYPES.BOSS_HUNT) {
+    spawnContractBoss();
+  }
+
+  sfx.playCoins();
+  refreshShopUI();
+  updateHUD();
+
+  if (prevTitle) {
+    showToast(`ABANDONED "${prevTitle}" • ACCEPTED: ${state.activeContract.title}`, 2800);
+  } else if (state.activeContract.type === CONTRACT_TYPES.CONVOY_ESCORT) {
+    showToast(`ACCEPTED: ${state.activeContract.title} — SET SAIL TO MEET CONVOY!`, 3000);
+  } else {
+    showToast(`CONTRACT ACCEPTED: ${state.activeContract.title} — ${state.activeContract.objective}`, 2800);
+  }
+}
+
+function abandonActiveContract() {
+  if (!state.activeContract || state.activeContract.status !== 'active') return;
+  const oldTitle = state.activeContract.title;
+  state.activeContract = null;
+  saveCareer();
+  refreshShopUI();
+  updateHUD();
+  showToast(`CONTRACT ABANDONED: ${oldTitle}`, 2200);
+}
+
+function claimActiveContract({ silent = false } = {}) {
+  if (!state.activeContract || state.activeContract.status !== 'ready_to_claim') return null;
+
+  // Atomically clear activeContract before adding currency so reload/re-dock cannot double-pay
+  const claimed = state.activeContract;
+  state.activeContract = null;
+  state.contractsCompleted += 1;
+  state.lastCompletedContractType = claimed.type;
+  state.gold += claimed.rewardGold;
+  state.xp += claimed.rewardXp;
+  refreshContractBoard();
+  saveCareer();
+
+  if (!silent) {
+    const p = state.player;
+    if (p) {
+      spawnParticles(p.x, 3.2, p.z, 18, 0xffe066, 3, 8, 0.55, 1.15, 2.2, 0.45, 0.9);
+    }
+    sfx.playFanfare();
+    if (canPromoteNow()) {
+      showToast(`CONTRACT CLAIMED! +${claimed.rewardGold} GOLD • 👑 PROMOTION READY!`, 3500);
+    } else {
+      showToast(
+        `CONTRACT CLAIMED: ${claimed.title}! +${claimed.rewardGold} GOLD & +${claimed.rewardXp} XP`,
+        3200
+      );
+    }
+  }
+
+  if (state.shopOpen) refreshShopUI();
+  updateHUD();
+  return claimed;
+}
+
+function recordContractEvent(eventType, amount = 1) {
+  if (!state.activeContract || state.activeContract.status !== 'active') return null;
+  const res = advanceContractProgress(state.activeContract, eventType, amount);
+  if (!res.changed) return null;
+  saveCareer();
+  updateHUD();
+  if (state.shopOpen) refreshShopUI();
+  return res;
+}
+
+function handleEscortFailureForContract() {
+  if (
+    state.activeContract &&
+    state.activeContract.type === CONTRACT_TYPES.CONVOY_ESCORT &&
+    state.activeContract.status === 'active'
+  ) {
+    state.activeContract = null;
+    refreshContractBoard();
+    saveCareer();
+    updateHUD();
+    if (state.shopOpen) refreshShopUI();
+    return true;
+  }
+  return false;
+}
+
+function forfeitContractOnDefeat() {
+  if (!state.activeContract) return false;
+  state.activeContract = null;
+  refreshContractBoard();
+  saveCareer();
+  updateHUD();
+  return true;
+}
+
+function getUpgradeCost(type) {
+  const base = type === 'cannons' ? 150 : 120;
+  const step = type === 'cannons' ? 90 : 80;
+  return base + state.upgrades[type] * step;
+}
+
+function renderContractsInShop() {
+  if (state.contractBoard.length === 0) {
+    refreshContractBoard();
+  }
+  contractsCompletedBadgeEl.textContent = `${state.contractsCompleted} DONE`;
+
+  const active = state.activeContract;
+  const readyToClaim = isActiveContractReadyToClaim();
+
+  if (active) {
+    activeContractCardEl.classList.remove('hidden');
+    activeContractCardEl.classList.toggle('ready', readyToClaim);
+    acStatusPillEl.textContent = readyToClaim ? 'READY TO CLAIM' : 'ACTIVE ORDERS';
+    acRewardEl.textContent = `+${active.rewardGold} 🪙 • +${active.rewardXp} XP`;
+    acTitleEl.textContent = `${getContractIcon(active.type)} ${active.title}`;
+    acObjectiveEl.textContent = readyToClaim
+      ? `${active.objective} • Complete! Claim at Port Royal`
+      : `${active.objective} (${active.progress}/${active.target})`;
+    const pct = Math.round((active.progress / Math.max(1, active.target)) * 100);
+    acProgressFillEl.style.width = `${pct}%`;
+    btnClaimContract.classList.toggle('hidden', !readyToClaim);
+    btnClaimContract.textContent = `⚓ CLAIM +${active.rewardGold} 🪙 & +${active.rewardXp} XP`;
+    btnAbandonContract.classList.toggle('hidden', readyToClaim);
+  } else {
+    activeContractCardEl.classList.add('hidden');
+  }
+
+  contractBoardListEl.innerHTML = '';
+  for (let i = 0; i < state.contractBoard.length; i++) {
+    const offer = state.contractBoard[i];
+    const isSameActive = Boolean(active && active.id === offer.id);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `shop-item contract-offer${isSameActive ? ' is-active' : ''}`;
+    btn.disabled = isSameActive || readyToClaim;
+
+    const left = document.createElement('div');
+    left.className = 'shop-item-left';
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'shop-item-title';
+    titleEl.textContent = `${getContractIcon(offer.type)} ${offer.title}`;
+
+    const subEl = document.createElement('div');
+    subEl.className = 'shop-item-sub';
+    subEl.textContent =
+      offer.type === CONTRACT_TYPES.CONVOY_ESCORT
+        ? `${offer.objective} • Bonus at Port`
+        : `${offer.objective} • Claim at Port Royal`;
+
+    left.appendChild(titleEl);
+    left.appendChild(subEl);
+
+    const right = document.createElement('div');
+    right.className = 'contract-offer-right';
+
+    const goldEl = document.createElement('span');
+    goldEl.className = 'shop-cost';
+    goldEl.textContent = `+${offer.rewardGold} 🪙`;
+
+    const xpEl = document.createElement('span');
+    xpEl.className = 'contract-xp';
+    xpEl.textContent = `+${offer.rewardXp} XP`;
+
+    const tagEl = document.createElement('span');
+    tagEl.className = `contract-action-tag${isSameActive ? ' active' : (active ? ' replace' : '')}`;
+    tagEl.textContent = isSameActive
+      ? 'ACTIVE'
+      : readyToClaim
+        ? 'CLAIM FIRST'
+        : active
+          ? 'REPLACE'
+          : 'ACCEPT';
+
+    right.appendChild(goldEl);
+    right.appendChild(xpEl);
+    right.appendChild(tagEl);
+
+    btn.appendChild(left);
+    btn.appendChild(right);
+    btn.addEventListener('click', () => {
+      sfx.unlock();
+      acceptContractOffer(offer.id);
+    });
+    contractBoardListEl.appendChild(btn);
+  }
+}
+
+function refreshShopUI() {
+  const cur = SHIP_CLASSES[state.rankIdx];
+  shopShipHeadingEl.textContent = `${cur.name} REFIT & ADMIRALTY`;
+  shopGoldEl.textContent = `🪙 ${state.gold} GOLD`;
+
+  // Admiralty Promotion Card
+  if (state.rankIdx >= SHIP_CLASSES.length - 1) {
+    promoCardEl.style.display = 'block';
+    promoRankNameEl.textContent = 'COMMODORE (MAX RANK)';
+    promoStatsEl.textContent = 'You command the flagship Ship of the Line & Royal Squadron!';
+    promoXpReqEl.textContent = 'Service Complete';
+    promoGoldReqEl.textContent = '👑 Supreme Command';
+    btnPromote.disabled = true;
+    btnPromote.textContent = 'HIGHEST NAVAL RANK ACHIEVED';
+  } else {
+    const next = SHIP_CLASSES[state.rankIdx + 1];
+    const xpOk = state.xp >= cur.promoXp;
+    const goldOk = state.gold >= cur.promoGold;
+    const escortDelta = next.escorts - cur.escorts;
+    promoCardEl.style.display = 'block';
+    promoRankNameEl.textContent = `${next.rank} • ${next.name}`;
+    promoStatsEl.textContent = `${next.cannons * 2} Guns • ${next.maxHp} Hull${escortDelta > 0 ? ` • +${escortDelta} Escort` : ''}`;
+    promoXpReqEl.textContent = `XP: ${Math.min(state.xp, cur.promoXp)} / ${cur.promoXp}${xpOk ? ' ✓' : ''}`;
+    promoGoldReqEl.textContent = `Commission: 🪙 ${cur.promoGold}${goldOk ? ' ✓' : ''}`;
+    btnPromote.disabled = !(xpOk && goldOk);
+    if (xpOk && goldOk) {
+      btnPromote.textContent = `👑 ACCEPT COMMISSION: ${next.name}`;
+    } else if (!xpOk) {
+      btnPromote.textContent = `NEED ${cur.promoXp - state.xp} MORE SERVICE XP`;
+    } else {
+      btnPromote.textContent = `NEED 🪙 ${cur.promoGold - state.gold} MORE GOLD`;
+    }
+  }
+
+  renderContractsInShop();
+
+  // Per-ship capped refits (Max Lv 3)
+  const hLv = state.upgrades.hull;
+  const hCost = getUpgradeCost('hull');
+  upgHullSub.textContent = `Lv ${hLv}/${MAX_REFIT_LEVEL} • +25 Max HP`;
+  upgHullCost.textContent = hLv >= MAX_REFIT_LEVEL ? 'MAXED' : `🪙 ${hCost}`;
+  upgHullBtn.disabled = hLv >= MAX_REFIT_LEVEL || state.gold < hCost;
+
+  const cLv = state.upgrades.cannons;
+  const cCost = getUpgradeCost('cannons');
+  upgCannonsSub.textContent = `Lv ${cLv}/${MAX_REFIT_LEVEL} • +12% DMG & Faster Reload`;
+  upgCannonsCost.textContent = cLv >= MAX_REFIT_LEVEL ? 'MAXED' : `🪙 ${cCost}`;
+  upgCannonsBtn.disabled = cLv >= MAX_REFIT_LEVEL || state.gold < cCost;
+
+  const sLv = state.upgrades.speed;
+  const sCost = getUpgradeCost('speed');
+  upgSpeedSub.textContent = `Lv ${sLv}/${MAX_REFIT_LEVEL} • +8% Speed & Turn`;
+  upgSpeedCost.textContent = sLv >= MAX_REFIT_LEVEL ? 'MAXED' : `🪙 ${sCost}`;
+  upgSpeedBtn.disabled = sLv >= MAX_REFIT_LEVEL || state.gold < sCost;
+
+  btnStartEscort.disabled = Boolean(state.merchant && state.merchant.alive);
+}
+
+function acceptPromotion() {
+  if (!canPromoteNow()) return;
+  const cur = SHIP_CLASSES[state.rankIdx];
+  state.xp = Math.max(0, state.xp - cur.promoXp);
+  state.gold -= cur.promoGold;
+  state.rankIdx += 1;
+  // Reset per-ship refits for the brand-new larger vessel!
+  state.upgrades = { hull: 0, cannons: 0, speed: 0 };
+  refreshContractBoard();
+  saveCareer();
+
+  const next = SHIP_CLASSES[state.rankIdx];
+  swapPlayerToClass(state.rankIdx, true);
+  if (state.player) state.player.hp = state.player.maxHp;
+  if (state.harbor) {
+    spawnEscortFleet(state.harbor.dockX, state.harbor.dockZ - 6);
+  }
+  sfx.playFanfare();
+  refreshShopUI();
+  updateHUD();
+  showToast(`👑 PROMOTED TO ${next.rank}! COMMANDING ${next.name}!`, 3800);
+}
+
+function buyUpgrade(type) {
+  if (state.upgrades[type] >= MAX_REFIT_LEVEL) return;
+  const cost = getUpgradeCost(type);
+  if (state.gold < cost) return;
+  state.gold -= cost;
+  state.upgrades[type] += 1;
+  saveCareer();
+  sfx.playCoins();
+  swapPlayerToClass(state.rankIdx, true);
+  if (type === 'hull' && state.player) state.player.hp = state.player.maxHp;
+  refreshShopUI();
+  updateHUD();
+  showToast(`SHIP REFIT INSTALLED (LV ${state.upgrades[type]}/${MAX_REFIT_LEVEL})`, 1800);
+}
+
+function openCareerLedger() {
+  resetJoystick();
+  state.shopOpen = true;
+  careerListEl.innerHTML = '';
+  SHIP_CLASSES.forEach((cls, idx) => {
+    const row = document.createElement('div');
+    const isCur = idx === state.rankIdx;
+    const isUnlocked = idx < state.rankIdx;
+    row.className = `career-row${isCur ? ' current' : (isUnlocked ? ' unlocked' : '')}`;
+    const statusText = isCur ? 'ACTIVE' : (isUnlocked ? 'EARNED ✓' : 'LOCKED');
+    row.innerHTML = `
+      <div>
+        <div class="career-row-title">${cls.rank} • ${cls.name}</div>
+        <div class="career-row-sub">${cls.cannons * 2} Guns • ${cls.maxHp} Hull • ${cls.escorts} Escort${cls.escorts === 1 ? '' : 's'}</div>
+      </div>
+      <span class="career-badge">${statusText}</span>
+    `;
+    careerListEl.appendChild(row);
+  });
+  careerOverlayEl.classList.remove('hidden');
+  const card = careerOverlayEl.querySelector('.overlay-card');
+  if (card) card.scrollTop = 0;
+}
+
+function startEscortMission() {
+  if (!spawnMerchantConvoy({ showLaunchToast: false })) return;
+
   state.shopOpen = false;
   shopOverlayEl.classList.add('hidden');
   castOffFromPort();
-  sfx.playFanfare();
   showToast('ESCORT DUTY: MEET MERCHANT CONVOY (BLUE ON RADAR)!', 3200);
 }
 
@@ -1188,9 +2354,17 @@ function updateMerchant(dt) {
     state.gold += 400;
     state.xp += 60;
     saveCareer();
+    const contractRes = recordContractEvent(CONTRACT_TYPES.CONVOY_ESCORT, 1);
     sfx.playFanfare();
-    spawnParticles(new THREE.Vector3(h.dockX, 3.0, h.dockZ), 18, 0xffe066, [3, 8], [0.6, 1.2], 2, [0.5, 1.0]);
-    if (canPromoteNow()) {
+    spawnParticles(h.dockX, 3.0, h.dockZ, 18, 0xffe066, 3, 8, 0.6, 1.2, 2, 0.5, 1.0);
+    if (contractRes?.completedNow) {
+      showToast(
+        state.docked
+          ? 'CONVOY SAFE! +400 GOLD • CLAIM CONTRACT REWARD IN HARBOR!'
+          : 'CONVOY SAFE! +400 GOLD • RETURN TO PORT ROYAL TO CLAIM CONTRACT!',
+        3600
+      );
+    } else if (canPromoteNow()) {
       showToast('CONVOY SAFE! +400 GOLD • 👑 PROMOTION READY AT PORT ROYAL!', 3600);
     } else {
       showToast('MERCHANT CONVOY SAFE AT PORT ROYAL! +400 GOLD & +60 XP!', 3200);
@@ -1203,15 +2377,26 @@ function updateMerchant(dt) {
 // ============================================================================
 const crateBodyGeo = new THREE.BoxGeometry(1.7, 1.2, 1.3);
 const crateBandGeo = new THREE.BoxGeometry(1.82, 0.32, 1.42);
+const crateRingGeo = new THREE.RingGeometry(1.35, 1.85, 12);
+crateRingGeo.rotateX(-Math.PI / 2);
 const crateBodyMat = new THREE.MeshStandardMaterial({ color: 0x6b3e1b, flatShading: true, roughness: 0.8 });
 const crateGoldMat = new THREE.MeshStandardMaterial({ color: 0xf5c84c, flatShading: true, roughness: 0.45, emissive: 0x3b2600 });
+const crateRingMat = new THREE.MeshBasicMaterial({
+  color: 0xffe47a,
+  transparent: true,
+  opacity: 0.48,
+  side: THREE.DoubleSide,
+  depthWrite: false,
+});
 
 function spawnSalvageCrate(x, z) {
   const grp = new THREE.Group();
   const body = new THREE.Mesh(crateBodyGeo, crateBodyMat);
   const band = new THREE.Mesh(crateBandGeo, crateGoldMat);
   band.position.y = 0.22;
-  grp.add(body, band);
+  const ring = new THREE.Mesh(crateRingGeo, crateRingMat);
+  ring.position.y = -0.05;
+  grp.add(body, band, ring);
   grp.position.set(x, 0.4, z);
   scene.add(grp);
   state.crates.push({ mesh: grp, x, z, phase: Math.random() * Math.PI * 2 });
@@ -1219,6 +2404,9 @@ function spawnSalvageCrate(x, z) {
 
 function updateSalvageCrates(dt) {
   const p = state.player;
+  if (state.crates.length > 0) {
+    crateRingMat.opacity = 0.34 + 0.24 * (0.5 + 0.5 * Math.sin(state.time * 4.2));
+  }
   for (let i = state.crates.length - 1; i >= 0; i--) {
     const c = state.crates[i];
     c.mesh.position.y = getWaveHeight(c.x, c.z, state.time) * 0.7 + 0.45;
@@ -1231,15 +2419,28 @@ function updateSalvageCrates(dt) {
       const heal = Math.round(p.maxHp * 0.2);
       p.hp = Math.min(p.maxHp, p.hp + heal);
       state.xp += 15;
-      spawnParticles(new THREE.Vector3(c.x, 1.8, c.z), 8, 0xffe066, [2, 5], [0.4, 0.8], 2, [0.35, 0.65]);
+      spawnParticles(c.x, 1.8, c.z, 8, 0xffe066, 2, 5, 0.4, 0.8, 2, 0.35, 0.65);
       sfx.playCoins();
-      showToast(`SALVAGE RECOVERED! +${heal} HULL`, 1600);
+      const contractRes = recordContractEvent(CONTRACT_TYPES.SALVAGE_RECOVERY, 1);
+      if (contractRes?.completedNow && state.activeContract) {
+        showToast(
+          `CONTRACT COMPLETE: ${state.activeContract.title}! RETURN TO PORT ROYAL TO CLAIM`,
+          3200
+        );
+      } else if (contractRes?.changed && state.activeContract) {
+        showToast(
+          `SALVAGE RECOVERED! +${heal} HULL • CONTRACT ${state.activeContract.progress}/${state.activeContract.target}`,
+          2000
+        );
+      } else {
+        showToast(`SALVAGE RECOVERED! +${heal} HULL`, 1600);
+      }
     }
   }
 }
 
 // ============================================================================
-// CONTROLS: SHIP'S WHEEL DRAG JOYSTICK + KEYBOARD
+// CONTROLS: FLOATING SHIP'S WHEEL DRAG JOYSTICK + KEYBOARD
 // ============================================================================
 const input = {
   joyActive: false,
@@ -1248,56 +2449,230 @@ const input = {
   keys: {},
 };
 
+const WHEEL_MAX_RADIUS = 36;
+const WHEEL_EDGE_MARGIN = 8;
+const INTERACTIVE_HUD_SELECTOR =
+  'button, a, input, select, textarea, [role="button"], .stance-toggle, .skills-col, .dock-bar, .overlay';
+
 let wheelPointerId = null;
+let wheelOriginX = 0;
+let wheelOriginY = 0;
+
+function hasOpenOverlay() {
+  return (
+    state.shopOpen ||
+    state.paused ||
+    !shopOverlayEl.classList.contains('hidden') ||
+    !careerOverlayEl.classList.contains('hidden') ||
+    !pauseOverlayEl.classList.contains('hidden') ||
+    !overlayEl.classList.contains('hidden')
+  );
+}
+
+function clearAllInputs() {
+  resetJoystick();
+  for (const code of Object.keys(input.keys)) {
+    input.keys[code] = false;
+  }
+}
+
+let resetClockOnNextFrame = false;
+
+function pauseGame(reason = 'blur') {
+  clearAllInputs();
+  resetClockOnNextFrame = true;
+  if (!state.running || state.gameOver || state.paused || state.docked) return;
+  if (
+    state.shopOpen ||
+    !shopOverlayEl.classList.contains('hidden') ||
+    !careerOverlayEl.classList.contains('hidden') ||
+    !overlayEl.classList.contains('hidden')
+  ) {
+    return;
+  }
+  state.paused = true;
+  if (pauseDescEl) {
+    pauseDescEl.textContent =
+      reason === 'hidden'
+        ? 'Paused automatically when you left the tab. Your fleet is holding position.'
+        : reason === 'manual'
+          ? 'Your fleet is holding position. Resume when ready to sail.'
+          : 'Paused automatically when the window lost focus. Resume when ready.';
+  }
+  pauseOverlayEl.classList.remove('hidden');
+}
+
+function resumeGame() {
+  clearAllInputs();
+  resetClockOnNextFrame = true;
+  lastTs = performance.now();
+  if (!state.paused) return;
+  state.paused = false;
+  pauseOverlayEl.classList.add('hidden');
+}
+
+function isInteractiveHudTarget(target) {
+  return target instanceof Element && Boolean(target.closest(INTERACTIVE_HUD_SELECTOR));
+}
+
+function getSafeAreaInsets() {
+  if (!wheelLayer) return { top: 0, right: 0, bottom: 0, left: 0 };
+  const cs = window.getComputedStyle(wheelLayer);
+  return {
+    top: parseFloat(cs.paddingTop) || 0,
+    right: parseFloat(cs.paddingRight) || 0,
+    bottom: parseFloat(cs.paddingBottom) || 0,
+    left: parseFloat(cs.paddingLeft) || 0,
+  };
+}
+
+function positionFloatingWheel(localX, localY, shellRect) {
+  const safe = getSafeAreaInsets();
+  const halfW = (wheelZone.offsetWidth || 112) / 2;
+  const halfH = (wheelZone.offsetHeight || 112) / 2;
+
+  const minX = safe.left + WHEEL_EDGE_MARGIN + halfW;
+  const maxX = Math.max(minX, shellRect.width - safe.right - WHEEL_EDGE_MARGIN - halfW);
+  const minY = safe.top + WHEEL_EDGE_MARGIN + halfH;
+  const maxY = Math.max(minY, shellRect.height - safe.bottom - WHEEL_EDGE_MARGIN - halfH);
+
+  const clampedX = THREE.MathUtils.clamp(localX, minX, maxX);
+  const clampedY = THREE.MathUtils.clamp(localY, minY, maxY);
+
+  wheelZone.style.left = `${clampedX}px`;
+  wheelZone.style.top = `${clampedY}px`;
+}
 
 function updateJoystickFromClient(clientX, clientY) {
-  const rect = wheelZone.getBoundingClientRect();
-  const cx = rect.left + rect.width / 2;
-  const cy = rect.top + rect.height / 2;
-  const maxR = 36;
-  let dx = clientX - cx;
-  let dy = clientY - cy;
+  let dx = clientX - wheelOriginX;
+  let dy = clientY - wheelOriginY;
   const dist = Math.hypot(dx, dy);
-  if (dist > maxR) {
-    dx = (dx / dist) * maxR;
-    dy = (dy / dist) * maxR;
+  if (dist > WHEEL_MAX_RADIUS) {
+    dx = (dx / dist) * WHEEL_MAX_RADIUS;
+    dy = (dy / dist) * WHEEL_MAX_RADIUS;
   }
-  input.joyX = dx / maxR;
-  input.joyY = dy / maxR;
+  input.joyX = dx / WHEEL_MAX_RADIUS;
+  input.joyY = dy / WHEEL_MAX_RADIUS;
   wheelKnob.style.transform = `translate(${dx}px, ${dy}px)`;
   wheelSvg.style.transform = `rotate(${input.joyX * 75}deg)`;
 }
 
-wheelZone.addEventListener('pointerdown', (e) => {
+function resetJoystick() {
+  if (wheelPointerId !== null) {
+    const activeId = wheelPointerId;
+    wheelPointerId = null;
+    try {
+      if (phoneShell.hasPointerCapture && phoneShell.hasPointerCapture(activeId)) {
+        phoneShell.releasePointerCapture(activeId);
+      }
+    } catch {
+      // ignore capture release errors
+    }
+  }
+  input.joyActive = false;
+  input.joyX = 0;
+  input.joyY = 0;
+  wheelZone.classList.remove('active');
+  wheelKnob.style.transform = 'translate(0px, 0px)';
+  wheelSvg.style.transform = 'rotate(0deg)';
+}
+
+phoneShell.addEventListener('pointerdown', (e) => {
+  if (wheelPointerId !== null) return;
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  if (state.gameOver || hasOpenOverlay()) return;
+  if (isInteractiveHudTarget(e.target)) return;
+
+  const shellRect = phoneShell.getBoundingClientRect();
+  const localX = e.clientX - shellRect.left;
+  const localY = e.clientY - shellRect.top;
+
+  const inBottomLeftQuadrant =
+    localX >= 0 &&
+    localX <= shellRect.width * 0.5 &&
+    localY >= shellRect.height * 0.5 &&
+    localY <= shellRect.height;
+  if (!inBottomLeftQuadrant) return;
+
+  e.preventDefault();
   sfx.unlock();
+
   if (state.docked && !state.shopOpen) {
     castOffFromPort();
   }
+
   wheelPointerId = e.pointerId;
-  wheelZone.setPointerCapture(e.pointerId);
+  wheelOriginX = e.clientX;
+  wheelOriginY = e.clientY;
   input.joyActive = true;
-  updateJoystickFromClient(e.clientX, e.clientY);
+  input.joyX = 0;
+  input.joyY = 0;
+
+  positionFloatingWheel(localX, localY, shellRect);
+  wheelKnob.style.transform = 'translate(0px, 0px)';
+  wheelSvg.style.transform = 'rotate(0deg)';
+  wheelZone.classList.add('active');
+
+  try {
+    phoneShell.setPointerCapture(e.pointerId);
+  } catch {
+    // fallback relies on window pointer listeners
+  }
 });
 
-wheelZone.addEventListener('pointermove', (e) => {
+window.addEventListener('pointermove', (e) => {
   if (!input.joyActive || e.pointerId !== wheelPointerId) return;
   updateJoystickFromClient(e.clientX, e.clientY);
 });
 
 function releaseJoystick(e) {
   if (e.pointerId !== wheelPointerId) return;
-  wheelPointerId = null;
-  input.joyActive = false;
-  input.joyX = 0;
-  input.joyY = 0;
-  wheelKnob.style.transform = 'translate(0px, 0px)';
-  wheelSvg.style.transform = 'rotate(0deg)';
+  resetJoystick();
 }
-wheelZone.addEventListener('pointerup', releaseJoystick);
-wheelZone.addEventListener('pointercancel', releaseJoystick);
+window.addEventListener('pointerup', releaseJoystick);
+window.addEventListener('pointercancel', releaseJoystick);
+phoneShell.addEventListener('lostpointercapture', releaseJoystick);
+
+window.addEventListener('blur', () => {
+  pauseGame('blur');
+});
+window.addEventListener('pagehide', () => {
+  pauseGame('hidden');
+});
+window.addEventListener('focus', () => {
+  clearAllInputs();
+  resetClockOnNextFrame = true;
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    pauseGame('hidden');
+  } else {
+    clearAllInputs();
+    resetClockOnNextFrame = true;
+  }
+});
+
+pauseResumeBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  sfx.unlock();
+  resumeGame();
+});
 
 window.addEventListener('keydown', (e) => {
   sfx.unlock();
+  if (state.paused) {
+    if (e.code === 'Escape' || e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyP') {
+      e.preventDefault();
+      resumeGame();
+    }
+    return;
+  }
+  if ((e.code === 'Escape' || e.code === 'KeyP') && state.running && !state.gameOver && !state.docked && !hasOpenOverlay()) {
+    e.preventDefault();
+    pauseGame('manual');
+    return;
+  }
+  if (hasOpenOverlay()) return;
   input.keys[e.code] = true;
   if (state.docked && !state.shopOpen && ['KeyW', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
     castOffFromPort();
@@ -1317,6 +2692,7 @@ rankPillBtn.addEventListener('click', () => {
 
 careerCloseBtn.addEventListener('click', () => {
   state.shopOpen = false;
+  resetClockOnNextFrame = true;
   careerOverlayEl.classList.add('hidden');
 });
 
@@ -1327,12 +2703,28 @@ careerResetBtn.addEventListener('click', () => {
   state.gold = 0;
   state.wave = 1;
   state.upgrades = { hull: 0, cannons: 0, speed: 0 };
+  state.activeContract = null;
+  state.contractsCompleted = 0;
+  state.lastCompletedContractType = null;
+  refreshContractBoard();
   state.shopOpen = false;
   careerOverlayEl.classList.add('hidden');
-  startWave(1);
+  startWave(1, { reason: 'reset' });
 });
 
 btnPromote.addEventListener('click', () => acceptPromotion());
+btnClaimContract.addEventListener('click', () => {
+  sfx.unlock();
+  claimActiveContract();
+});
+btnAbandonContract.addEventListener('click', () => {
+  sfx.unlock();
+  abandonActiveContract();
+});
+dockClaimBtn.addEventListener('click', () => {
+  sfx.unlock();
+  claimActiveContract();
+});
 
 muteBtn.addEventListener('click', () => {
   sfx.unlock();
@@ -1342,9 +2734,12 @@ muteBtn.addEventListener('click', () => {
 
 drydockBtn.addEventListener('click', () => {
   sfx.unlock();
+  resetJoystick();
   state.shopOpen = true;
   refreshShopUI();
   shopOverlayEl.classList.remove('hidden');
+  const card = shopOverlayEl.querySelector('.overlay-card');
+  if (card) card.scrollTop = 0;
 });
 
 castoffBtn.addEventListener('click', () => {
@@ -1354,6 +2749,7 @@ castoffBtn.addEventListener('click', () => {
 
 shopCloseBtn.addEventListener('click', () => {
   state.shopOpen = false;
+  resetClockOnNextFrame = true;
   shopOverlayEl.classList.add('hidden');
 });
 
@@ -1379,7 +2775,7 @@ btnStanceProtect.addEventListener('click', () => {
 
 // Active Skills
 function triggerSkill(name) {
-  if (!state.running || state.gameOver || !state.player?.alive) return;
+  if (!state.running || state.gameOver || state.paused || state.shopOpen || !state.player?.alive) return;
   const sk = state.skills[name];
   if (!sk || sk.cd > 0) return;
 
@@ -1390,15 +2786,7 @@ function triggerSkill(name) {
   } else if (name === 'repair') {
     const heal = Math.round(state.player.maxHp * 0.35);
     state.player.hp = Math.min(state.player.maxHp, state.player.hp + heal);
-    spawnParticles(
-      new THREE.Vector3(state.player.x, 2.2, state.player.z),
-      10,
-      0x58eb85,
-      [2, 5],
-      [0.5, 0.9],
-      2.5,
-      [0.45, 0.85]
-    );
+    spawnParticles(state.player.x, 2.2, state.player.z, 10, 0x58eb85, 2, 5, 0.5, 0.9, 2.5, 0.45, 0.85);
     showToast(`HULL REPAIRED +${heal}`, 1600);
   } else if (name === 'grapeshot') {
     fireBroadside(state.player, -1, true);
@@ -1413,7 +2801,8 @@ btnGrapeShot.addEventListener('click', () => triggerSkill('grapeshot'));
 
 overlayBtnEl.addEventListener('click', () => {
   overlayEl.classList.add('hidden');
-  startWave(state.player && state.player.alive ? state.wave + 1 : 1);
+  const won = Boolean(state.player && state.player.alive);
+  startWave(won ? state.wave + 1 : 1, { reason: won ? 'wave' : 'defeat' });
 });
 
 // ============================================================================
@@ -1477,7 +2866,7 @@ function swapPlayerToClass(classIdx, keepPose = true) {
     cannonY: cls.cannonY,
   });
   state.player.hp = Math.round(totalHp * hpRatio);
-  spawnParticles(new THREE.Vector3(x, 3.0, z), 12, 0xffe082, [3, 7], [0.45, 0.9], 2, [0.5, 1.0]);
+  spawnParticles(x, 3.0, z, 12, 0xffe082, 3, 7, 0.45, 0.9, 2, 0.5, 1.0);
   updateHUD();
 }
 
@@ -1493,16 +2882,21 @@ function clearDynamicEntities() {
   }
   state.pirates.forEach((p) => scene.remove(p.root));
   state.crates.forEach((c) => scene.remove(c.mesh));
-  state.projectiles.forEach((p) => scene.remove(p.mesh));
-  state.particles.forEach((p) => scene.remove(p.mesh));
-  state.wakes.forEach((w) => scene.remove(w.mesh));
+
+  for (let i = 0; i < pendingShotCount; i++) {
+    pendingShotPool[i].ship = null;
+  }
+  pendingShotCount = 0;
+  projectileCount = 0;
+  particleCount = 0;
+  wakeCount = 0;
+  ballMesh.count = 0;
+  particleMesh.count = 0;
+  wakeMesh.count = 0;
 
   state.escorts = [];
   state.pirates = [];
   state.crates = [];
-  state.projectiles = [];
-  state.particles = [];
-  state.wakes = [];
 }
 
 function spawnPiratePatrols(waveNum, count) {
@@ -1552,17 +2946,29 @@ function spawnPiratePatrols(waveNum, count) {
       cannonY: isBoss ? 1.65 : 1.45,
     });
     pir.isBoss = isBoss;
+    if (isBoss) attachBossRing(pir);
     state.pirates.push(pir);
   }
 }
 
-function startWave(waveNum) {
+function startWave(waveNum, { reason = 'wave' } = {}) {
+  clearAllInputs();
+  state.paused = false;
+  pauseOverlayEl.classList.add('hidden');
+  resetClockOnNextFrame = true;
   clearDynamicEntities();
   state.wave = waveNum;
   state.bountyTarget = 2 + waveNum;
   state.bountySunk = 0;
   state.unclaimedBounties = 0;
   state.contractComplete = false;
+  if (reason === 'defeat' || reason === 'reset') {
+    state.activeContract = null;
+    refreshContractBoard();
+    if (reason === 'defeat') saveCareer();
+  } else if (state.contractBoard.length === 0) {
+    refreshContractBoard();
+  }
   state.docked = false;
   dockBarEl.classList.add('hidden');
   state.gameOver = false;
@@ -1587,19 +2993,42 @@ function startWave(waveNum) {
   // Spawn distant pirate patrols across the open sea!
   spawnPiratePatrols(waveNum, state.bountyTarget);
 
+  // Ensure any persisted active contract has live targets on sea after reload/wave start
+  ensureActiveContractEntities({ launchConvoyIfDocked: false });
+
   // Snap camera smoothly behind harbor spawn so Port Royal Fort & Docks are visible!
   const cls = SHIP_CLASSES[state.rankIdx];
+  camCombatBlend = 0;
+  camLookAheadX = 0;
+  camLookAheadZ = 0;
+  camFocusX = 0;
+  camFocusZ = 0;
   camera.position.set(10, cls.camHeight, 26 + cls.camDist);
   camTarget.set(0, 1.5, 22);
+  camera.lookAt(camTarget);
 
   updateHUD();
-  showToast(`PORT ROYAL • HUNT ${state.bountyTarget} PIRATES & RETURN TO DOCKS FOR REWARD`, 3400);
+  updateEdgeIndicators();
+  radarAccum = RADAR_UPDATE_INTERVAL;
+
+  if (reason === 'init' && state.activeContract) {
+    const c = state.activeContract;
+    if (c.status === 'ready_to_claim') {
+      showToast(`CONTRACT READY: ${c.title} — RETURN TO PORT ROYAL TO CLAIM!`, 3400);
+    } else if (c.type === CONTRACT_TYPES.CONVOY_ESCORT) {
+      showToast(`ESCORT CONTRACT: MEET MERCHANT CONVOY (BLUE ON RADAR)!`, 3400);
+    } else {
+      showToast(`CONTRACT ACTIVE: ${c.title} (${c.progress}/${c.target})`, 3200);
+    }
+  } else {
+    showToast(`PORT ROYAL • HUNT ${state.bountyTarget} PIRATES & RETURN TO DOCKS FOR REWARD`, 3400);
+  }
 }
 
 // ============================================================================
 // DAMAGE, SINKING & PROGRESSION
 // ============================================================================
-function damageShip(ship, amount, hitPos) {
+function damageShip(ship, amount, hitX, hitY, hitZ) {
   if (!ship.alive) return;
   ship.hp = Math.max(0, ship.hp - amount);
   ship.hitFlash = 0.16;
@@ -1609,8 +3038,8 @@ function damageShip(ship, amount, hitPos) {
     ship.aiState = 'ENGAGE';
   }
 
-  spawnParticles(hitPos, 5, 0xd8a86a, [3, 7], [0.35, 0.65], -14, [0.3, 0.65]);
-  spawnParticles(hitPos, 3, 0xffaa3b, [2, 5], [0.18, 0.32], 1, [0.35, 0.6]);
+  spawnParticles(hitX, hitY, hitZ, 5, 0xd8a86a, 3, 7, 0.35, 0.65, -14, 0.3, 0.65);
+  spawnParticles(hitX, hitY, hitZ, 3, 0xffaa3b, 2, 5, 0.18, 0.32, 1, 0.35, 0.6);
   sfx.playHit();
 
   if (ship.hp <= 0) {
@@ -1618,34 +3047,68 @@ function damageShip(ship, amount, hitPos) {
     ship.sinking = true;
     ship.sinkTimer = 0;
     sfx.playSink();
-    spawnParticles(new THREE.Vector3(ship.x, 2.5, ship.z), 14, 0x3b3d42, [3, 8], [0.8, 1.5], 2.5, [0.9, 1.8]);
-    spawnParticles(new THREE.Vector3(ship.x, 2.0, ship.z), 10, 0xff7b29, [2, 6], [0.4, 0.8], 1, [0.6, 1.2]);
+    spawnParticles(ship.x, 2.5, ship.z, 14, 0x3b3d42, 3, 8, 0.8, 1.5, 2.5, 0.9, 1.8);
+    spawnParticles(ship.x, 2.0, ship.z, 10, 0xff7b29, 2, 6, 0.4, 0.8, 1, 0.6, 1.2);
 
     if (ship.team === 'pirate') {
       spawnSalvageCrate(ship.x, ship.z);
       const bountyWorth = ship.isBoss ? 2 : 1;
       state.unclaimedBounties += bountyWorth;
-      if (!ship.isConvoyRaider) {
+      if (!ship.isConvoyRaider && !ship.isContractSpawn) {
         state.bountySunk += 1;
       }
-      if (state.bountySunk >= state.bountyTarget) {
+      const pirateRes = recordContractEvent(CONTRACT_TYPES.PIRATE_HUNT, 1);
+      const bossRes = ship.isBoss ? recordContractEvent(CONTRACT_TYPES.BOSS_HUNT, 1) : null;
+      const contractRes = bossRes || pirateRes;
+
+      if (state.bountySunk >= state.bountyTarget && !state.contractComplete) {
         state.contractComplete = true;
-        showToast(`ALL ${state.bountyTarget} PIRATES SUNK! RETURN TO PORT ROYAL TO CLAIM!`, 3200);
+        if (contractRes?.completedNow && state.activeContract) {
+          showToast('BOUNTY & CONTRACT COMPLETE! RETURN TO PORT ROYAL TO CLAIM!', 3400);
+        } else {
+          showToast(`ALL ${state.bountyTarget} PIRATES SUNK! RETURN TO PORT ROYAL TO CLAIM!`, 3200);
+        }
+      } else if (contractRes?.completedNow && state.activeContract) {
+        showToast(
+          `CONTRACT COMPLETE: ${state.activeContract.title}! RETURN TO PORT ROYAL TO CLAIM!`,
+          3400
+        );
       } else if (ship.isBoss) {
-        showToast(`DREAD PIRATE BRIG SUNK! (2x BOUNTY AT PORT ROYAL)`, 2600);
+        const suffix = contractRes?.changed && state.activeContract
+          ? ` • CONTRACT ${state.activeContract.progress}/${state.activeContract.target}`
+          : '';
+        showToast(`DREAD PIRATE BRIG SUNK! (2x BOUNTY AT PORT ROYAL)${suffix}`, 2600);
+      } else if (contractRes?.changed && state.activeContract) {
+        showToast(
+          `PIRATE SUNK! (${state.bountySunk}/${state.bountyTarget}) • CONTRACT ${state.activeContract.progress}/${state.activeContract.target}`,
+          2400
+        );
       } else {
         showToast(`PIRATE SUNK! (${state.bountySunk}/${state.bountyTarget}) • CLAIM AT PORT ROYAL`, 2200);
       }
     } else if (ship.team === 'merchant') {
-      showToast('MERCHANT CONVOY SUNK! ESCORT FAILED', 2800);
+      const failedEscortContract = handleEscortFailureForContract();
+      showToast(
+        failedEscortContract
+          ? 'CONVOY SUNK! ESCORT CONTRACT FAILED — VISIT PORT ROYAL'
+          : 'MERCHANT CONVOY SUNK! ESCORT FAILED',
+        3000
+      );
     } else if (ship.team === 'player' && !state.gameOver) {
       state.gameOver = true;
+      const lostContract = forfeitContractOnDefeat();
+      resetJoystick();
       setTimeout(() => {
+        resetJoystick();
         overlayBadgeEl.textContent = 'DEFEAT';
         overlayTitleEl.textContent = 'SHIP SUNK';
-        overlayDescEl.textContent = 'Your flagship was lost to the pirate raiders. Refit at Port Royal and sail again!';
+        overlayDescEl.textContent = lostContract
+          ? 'Your flagship was lost to the pirate raiders. Active Admiralty orders were forfeited—refit at Port Royal and sail again!'
+          : 'Your flagship was lost to the pirate raiders. Refit at Port Royal and sail again!';
         overlayBtnEl.textContent = 'REFIT AT PORT ROYAL';
         overlayEl.classList.remove('hidden');
+        const card = overlayEl.querySelector('.overlay-card');
+        if (card) card.scrollTop = 0;
       }, 1100);
     }
   }
@@ -1661,6 +3124,7 @@ function stepShip(ship, dt, desiredTurn, speedMul = 1.0) {
     ship.visual.rotation.z += dt * 0.55;
     ship.visual.rotation.x += dt * 0.25;
     if (ship.hpBar) ship.hpBar.group.visible = false;
+    if (ship.bossRing) ship.bossRing.visible = false;
     return;
   }
 
@@ -1744,6 +3208,9 @@ function stepShip(ship, dt, desiredTurn, speedMul = 1.0) {
     ship.hpBar.group.quaternion.copy(camera.quaternion);
     ship.hpBar.fill.scale.x = Math.max(0.001, ship.hp / ship.maxHp);
   }
+  if (ship.bossRing) {
+    ship.bossRing.rotation.y += dt * 0.65;
+  }
 }
 
 function steerTowardPoint(ship, tx, tz) {
@@ -1756,10 +3223,20 @@ function steerTowardPoint(ship, tx, tz) {
   return THREE.MathUtils.clamp(-err * 1.8, -1, 1);
 }
 
+function getPlayerReloadTime() {
+  return Math.max(1.2, 2.05 * (1 - state.upgrades.cannons * 0.10));
+}
+
+let fullSailVfxTimer = 0;
+
 function updatePlayer(dt) {
   const p = state.player;
   if (!p) return;
-  if (state.docked) return;
+  if (state.docked) {
+    p.portHasTarget = false;
+    p.starboardHasTarget = false;
+    return;
+  }
 
   if (p.arcs) {
     p.arcs.port.mesh.visible = true;
@@ -1781,7 +3258,37 @@ function updatePlayer(dt) {
   const speedMul = state.skills.fullsail.active > 0 ? 1.55 : 1.0;
   stepShip(p, dt, desiredTurn, speedMul);
 
-  if (!p.alive) return;
+  // Subtle sunlit sea-spray wind puffs while Full Sail boost is active (reuses pooled particles)
+  if (p.alive && state.skills.fullsail.active > 0) {
+    fullSailVfxTimer -= dt;
+    if (fullSailVfxTimer <= 0) {
+      const fwdX = -Math.sin(p.yaw);
+      const fwdZ = -Math.cos(p.yaw);
+      spawnParticles(
+        p.x - fwdX * (p.wakeOffset * 0.75),
+        1.2,
+        p.z - fwdZ * (p.wakeOffset * 0.75),
+        1,
+        0xdcf8ff,
+        1.2,
+        2.6,
+        0.26,
+        0.44,
+        0.8,
+        0.26,
+        0.48
+      );
+      fullSailVfxTimer = 0.14;
+    }
+  } else {
+    fullSailVfxTimer = 0;
+  }
+
+  if (!p.alive) {
+    p.portHasTarget = false;
+    p.starboardHasTarget = false;
+    return;
+  }
 
   // Check broadside arcs & auto-fire when pirates enter!
   let portHasTarget = false;
@@ -1793,21 +3300,70 @@ function updatePlayer(dt) {
     if (isTargetInBroadside(p, enemy, 1)) starboardHasTarget = true;
   }
 
-  if (p.arcs) {
-    p.arcs.port.fillMat.opacity = portHasTarget ? 0.36 : 0.16;
-    p.arcs.port.fillMat.color.setHex(portHasTarget ? 0xffd25a : 0xe4e88a);
-    p.arcs.starboard.fillMat.opacity = starboardHasTarget ? 0.36 : 0.16;
-    p.arcs.starboard.fillMat.color.setHex(starboardHasTarget ? 0xffd25a : 0xe4e88a);
-  }
+  p.portHasTarget = portHasTarget;
+  p.starboardHasTarget = starboardHasTarget;
 
-  const reloadTime = Math.max(1.2, 2.05 * (1 - state.upgrades.cannons * 0.10));
+  const reloadTime = getPlayerReloadTime();
   if (portHasTarget && p.portCooldown <= 0) {
     fireBroadside(p, -1, false);
     p.portCooldown = reloadTime;
+    p.portReloadMax = reloadTime;
   }
   if (starboardHasTarget && p.starboardCooldown <= 0) {
     fireBroadside(p, 1, false);
     p.starboardCooldown = reloadTime;
+    p.starboardReloadMax = reloadTime;
+  }
+
+  if (p.arcs) {
+    const portReady = p.portCooldown <= 0;
+    const portRatio = portReady ? 1 : 1 - Math.min(1, p.portCooldown / (p.portReloadMax || reloadTime));
+    if (portReady) {
+      p.arcs.port.fillMat.opacity = portHasTarget ? 0.36 : 0.16;
+      p.arcs.port.fillMat.color.setHex(portHasTarget ? 0xffd25a : 0xe4e88a);
+      p.arcs.port.edgeMat.opacity = portHasTarget ? 0.78 : 0.55;
+      p.arcs.port.edgeMat.color.setHex(portHasTarget ? 0xfff08a : 0xfff5a8);
+    } else {
+      p.arcs.port.fillMat.opacity = 0.06 + portRatio * 0.09;
+      p.arcs.port.fillMat.color.setHex(0x6ec5de);
+      p.arcs.port.edgeMat.opacity = 0.18 + portRatio * 0.24;
+      p.arcs.port.edgeMat.color.setHex(0x9be5fa);
+    }
+
+    const stbdReady = p.starboardCooldown <= 0;
+    const stbdRatio = stbdReady ? 1 : 1 - Math.min(1, p.starboardCooldown / (p.starboardReloadMax || reloadTime));
+    if (stbdReady) {
+      p.arcs.starboard.fillMat.opacity = starboardHasTarget ? 0.36 : 0.16;
+      p.arcs.starboard.fillMat.color.setHex(starboardHasTarget ? 0xffd25a : 0xe4e88a);
+      p.arcs.starboard.edgeMat.opacity = starboardHasTarget ? 0.78 : 0.55;
+      p.arcs.starboard.edgeMat.color.setHex(starboardHasTarget ? 0xfff08a : 0xfff5a8);
+    } else {
+      p.arcs.starboard.fillMat.opacity = 0.06 + stbdRatio * 0.09;
+      p.arcs.starboard.fillMat.color.setHex(0x6ec5de);
+      p.arcs.starboard.edgeMat.opacity = 0.18 + stbdRatio * 0.24;
+      p.arcs.starboard.edgeMat.color.setHex(0x9be5fa);
+    }
+  }
+}
+
+const allyTargets = [];
+const alivePirates = [];
+
+function refreshAllyTargets() {
+  allyTargets.length = 0;
+  if (state.player && state.player.alive) allyTargets.push(state.player);
+  for (let i = 0; i < state.escorts.length; i++) {
+    const e = state.escorts[i];
+    if (e.alive) allyTargets.push(e);
+  }
+  if (state.merchant && state.merchant.alive) allyTargets.push(state.merchant);
+}
+
+function refreshAlivePirates() {
+  alivePirates.length = 0;
+  for (let i = 0; i < state.pirates.length; i++) {
+    const p = state.pirates[i];
+    if (p.alive) alivePirates.push(p);
   }
 }
 
@@ -1819,10 +3375,11 @@ function updateEscorts(dt) {
   const sideX = Math.cos(p.yaw);
   const sideZ = -Math.sin(p.yaw);
 
-  state.escorts.forEach((e, idx) => {
+  for (let idx = 0; idx < state.escorts.length; idx++) {
+    const e = state.escorts[idx];
     if (!e.alive) {
       stepShip(e, dt, 0, 0);
-      return;
+      continue;
     }
 
     const side = idx % 2 === 0 ? -1 : 1;
@@ -1844,7 +3401,8 @@ function updateEscorts(dt) {
     const turn = steerTowardPoint(e, tx, tz);
     stepShip(e, dt, turn, state.docked ? 0.55 : 1.0);
 
-    for (const enemy of state.pirates) {
+    for (let j = 0; j < state.pirates.length; j++) {
+      const enemy = state.pirates[j];
       if (!enemy.alive) continue;
       if (isTargetInBroadside(e, enemy, -1) && e.portCooldown <= 0) {
         fireBroadside(e, -1, false);
@@ -1855,16 +3413,20 @@ function updateEscorts(dt) {
         e.starboardCooldown = 2.4;
       }
     }
-  });
+  }
 }
 
 function updatePirates(dt) {
   const target = state.player;
-  for (const pir of state.pirates) {
+  if (state.pirates.length > 0) refreshAllyTargets();
+  let hasAliveBoss = false;
+  for (let pIdx = 0; pIdx < state.pirates.length; pIdx++) {
+    const pir = state.pirates[pIdx];
     if (!pir.alive) {
       stepShip(pir, dt, 0, 0);
       continue;
     }
+    if (pir.isBoss) hasAliveBoss = true;
 
     // Convoy raiders prioritize attacking the Merchant Ship if it's alive!
     const focusTarget = (pir.isConvoyRaider && state.merchant && state.merchant.alive) ? state.merchant : target;
@@ -1901,7 +3463,8 @@ function updatePirates(dt) {
     }
 
     // Island avoidance steering
-    for (const isl of state.islands) {
+    for (let i = 0; i < state.islands.length; i++) {
+      const isl = state.islands[i];
       const ix = pir.x - isl.x;
       const iz = pir.z - isl.z;
       const id = Math.hypot(ix, iz);
@@ -1916,8 +3479,9 @@ function updatePirates(dt) {
 
     // Only fire when engaged!
     if (pir.aiState === 'ENGAGE') {
-      const targets = [state.player, ...state.escorts, state.merchant].filter((s) => s && s.alive);
-      for (const t of targets) {
+      for (let tIdx = 0; tIdx < allyTargets.length; tIdx++) {
+        const t = allyTargets[tIdx];
+        if (!t.alive) continue;
         if (isTargetInBroadside(pir, t, -1) && pir.portCooldown <= 0) {
           fireBroadside(pir, -1, false);
           pir.portCooldown = 3.2;
@@ -1929,200 +3493,845 @@ function updatePirates(dt) {
       }
     }
   }
+  if (hasAliveBoss) {
+    bossRingMat.opacity = 0.34 + 0.2 * (0.5 + 0.5 * Math.sin(state.time * 3.8));
+  }
 }
 
 // ============================================================================
 // PROJECTILES, PARTICLES & WAKES UPDATE
 // ============================================================================
 function updateProjectiles(dt) {
-  for (let i = state.projectiles.length - 1; i >= 0; i--) {
-    const b = state.projectiles[i];
+  if (projectileCount === 0) {
+    if (ballMesh.count !== 0) ballMesh.count = 0;
+    return;
+  }
+
+  refreshAllyTargets();
+  refreshAlivePirates();
+
+  let i = 0;
+  while (i < projectileCount) {
+    const b = projectilePool[i];
     b.life -= dt;
     b.vy -= 14.5 * dt;
-    b.mesh.position.x += b.vx * dt;
-    b.mesh.position.y += b.vy * dt;
-    b.mesh.position.z += b.vz * dt;
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    b.z += b.vz * dt;
 
     let remove = false;
 
     // Check ship hits
-    const targets = b.team === 'pirate'
-      ? [state.player, ...state.escorts, state.merchant].filter((s) => s && s.alive)
-      : state.pirates.filter((s) => s.alive);
-
-    for (const ship of targets) {
-      const dx = b.mesh.position.x - ship.x;
-      const dz = b.mesh.position.z - ship.z;
-      if (Math.hypot(dx, dz) < ship.radius + 0.6 && b.mesh.position.y < 5.2 && b.mesh.position.y > -0.5) {
-        damageShip(ship, b.dmg, b.mesh.position.clone());
+    const targets = b.team === 'pirate' ? allyTargets : alivePirates;
+    for (let t = 0; t < targets.length; t++) {
+      const ship = targets[t];
+      if (!ship.alive) continue;
+      const dx = b.x - ship.x;
+      const dz = b.z - ship.z;
+      const hitR = ship.radius + 0.6;
+      if (dx * dx + dz * dz < hitR * hitR && b.y < 5.2 && b.y > -0.5) {
+        damageShip(ship, b.dmg, b.x, b.y, b.z);
         remove = true;
         break;
       }
     }
 
     // Water splash if it hits the ocean
-    if (!remove && b.mesh.position.y <= 0.15) {
+    if (!remove && b.y <= 0.15) {
       sfx.playSplash();
-      spawnParticles(
-        new THREE.Vector3(b.mesh.position.x, 0.25, b.mesh.position.z),
-        6,
-        0xeaf9ff,
-        [2.0, 5.5],
-        [0.35, 0.65],
-        -13,
-        [0.35, 0.75]
-      );
+      spawnParticles(b.x, 0.25, b.z, 6, 0xeaf9ff, 2.0, 5.5, 0.35, 0.65, -13, 0.35, 0.75);
       remove = true;
     }
 
     if (remove || b.life <= 0) {
-      scene.remove(b.mesh);
-      state.projectiles.splice(i, 1);
+      projectileCount--;
+      if (i < projectileCount) {
+        const dead = projectilePool[i];
+        projectilePool[i] = projectilePool[projectileCount];
+        projectilePool[projectileCount] = dead;
+      }
+      continue;
     }
+
+    const off = i * 16;
+    ballMatrixArray[off + 12] = b.x;
+    ballMatrixArray[off + 13] = b.y;
+    ballMatrixArray[off + 14] = b.z;
+    i++;
+  }
+
+  ballMesh.count = projectileCount;
+  if (projectileCount > 0) {
+    ballMesh.instanceMatrix.needsUpdate = true;
   }
 }
 
 function updateParticlesAndWakes(dt) {
-  for (let i = state.particles.length - 1; i >= 0; i--) {
-    const p = state.particles[i];
-    p.life -= dt;
-    p.vy += p.gravity * dt;
-    p.mesh.position.x += p.vx * dt;
-    p.mesh.position.y += p.vy * dt;
-    p.mesh.position.z += p.vz * dt;
-    p.mesh.rotation.x += dt * 3;
-    p.mesh.rotation.y += dt * 2;
-    const t = Math.max(0, p.life / p.maxLife);
-    p.mat.opacity = t * 0.9;
-    p.mesh.scale.multiplyScalar(1 + p.grow * dt * 0.5);
-    if (p.life <= 0) {
-      scene.remove(p.mesh);
-      p.mat.dispose();
-      state.particles.splice(i, 1);
+  if (particleCount > 0) {
+    let i = 0;
+    while (i < particleCount) {
+      const p = particlePool[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        particleCount--;
+        if (i < particleCount) {
+          const dead = particlePool[i];
+          particlePool[i] = particlePool[particleCount];
+          particlePool[particleCount] = dead;
+        }
+        continue;
+      }
+      p.vy += p.gravity * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      p.rx += dt * 3;
+      p.ry += dt * 2;
+      p.scale *= 1 + p.grow * dt * 0.5;
+      const t = p.life / p.maxLife;
+      writeParticleInstance(i, p, t * 0.9);
+      i++;
     }
+    particleMesh.count = particleCount;
+    if (particleCount > 0) {
+      particleMesh.instanceMatrix.needsUpdate = true;
+      particleMesh.instanceColor.needsUpdate = true;
+      puffAlphaAttr.needsUpdate = true;
+    }
+  } else if (particleMesh.count !== 0) {
+    particleMesh.count = 0;
   }
 
-  for (let i = state.wakes.length - 1; i >= 0; i--) {
-    const w = state.wakes[i];
-    w.life -= dt;
-    w.mesh.position.x += w.vx * dt;
-    w.mesh.position.z += w.vz * dt;
-    const t = Math.max(0, w.life / w.maxLife);
-    w.mat.opacity = t * 0.58;
-    const sc = w.baseScale * (1 + (1 - t) * 1.15);
-    w.mesh.scale.set(sc, 1, sc);
-    if (w.life <= 0) {
-      scene.remove(w.mesh);
-      w.mat.dispose();
-      state.wakes.splice(i, 1);
+  if (wakeCount > 0) {
+    let i = 0;
+    while (i < wakeCount) {
+      const w = wakePool[i];
+      w.life -= dt;
+      if (w.life <= 0) {
+        wakeCount--;
+        if (i < wakeCount) {
+          const dead = wakePool[i];
+          wakePool[i] = wakePool[wakeCount];
+          wakePool[wakeCount] = dead;
+        }
+        continue;
+      }
+      w.x += w.vx * dt;
+      w.z += w.vz * dt;
+      const t = w.life / w.maxLife;
+      const sc = w.baseScale * (1 + (1 - t) * 1.15);
+      writeWakeInstance(i, w, sc, t * 0.58);
+      i++;
     }
+    wakeMesh.count = wakeCount;
+    if (wakeCount > 0) {
+      wakeMesh.instanceMatrix.needsUpdate = true;
+      wakeAlphaAttr.needsUpdate = true;
+    }
+  } else if (wakeMesh.count !== 0) {
+    wakeMesh.count = 0;
   }
 }
 
 // ============================================================================
 // HUD & CAMERA UPDATE
 // ============================================================================
+const SKILL_KEYS = ['fullsail', 'repair', 'grapeshot'];
+const SKILL_HUD_ITEMS = [
+  ['fullsail', btnFullSail, cdFullSail],
+  ['repair', btnRepair, cdRepair],
+  ['grapeshot', btnGrapeShot, cdGrapeShot],
+];
+
+const hudCache = {
+  rankText: '',
+  xpWidth: '',
+  fleetText: '',
+  bountyText: '',
+  goldText: '',
+  harborPromptText: null,
+  contractVisible: null,
+  contractReady: null,
+  contractTitle: '',
+  contractCount: '',
+  contractObjective: '',
+  contractRatio: -1,
+  dockClaimVisible: null,
+  dockClaimText: '',
+  hpWidth: '',
+  hpTier: -1,
+  windTier: 99,
+  windAngle: NaN,
+  skills: [
+    { disabled: null, heightPct: -1, cdText: null },
+    { disabled: null, heightPct: -1, cdText: null },
+    { disabled: null, heightPct: -1, cdText: null },
+  ],
+  bsVisible: null,
+  portFill: -1,
+  portMode: -1,
+  stbdFill: -1,
+  stbdMode: -1,
+};
+
 function updateHUD() {
   const cls = SHIP_CLASSES[state.rankIdx];
-  rankLabelEl.textContent = `${cls.rank} • ${cls.name}`;
+  const rankText = `${cls.rank} • ${cls.name}`;
+  if (hudCache.rankText !== rankText) {
+    hudCache.rankText = rankText;
+    rankLabelEl.textContent = rankText;
+  }
+
   const xpPct = cls.promoXp > 0 ? Math.min(100, (state.xp / cls.promoXp) * 100) : 100;
-  xpBarFillEl.style.width = `${Math.max(6, xpPct)}%`;
+  const xpWidth = `${Math.round(Math.max(6, xpPct) * 10) / 10}%`;
+  if (hudCache.xpWidth !== xpWidth) {
+    hudCache.xpWidth = xpWidth;
+    xpBarFillEl.style.width = xpWidth;
+  }
 
   const totalFleet = 1 + cls.escorts;
-  const aliveAllies = (state.player?.alive ? 1 : 0) + state.escorts.filter((e) => e.alive).length;
-  fleetValEl.textContent = `${aliveAllies}/${totalFleet}`;
-  bountyValEl.textContent = state.contractComplete
+  let aliveAllies = state.player?.alive ? 1 : 0;
+  for (let i = 0; i < state.escorts.length; i++) {
+    if (state.escorts[i].alive) aliveAllies++;
+  }
+  const fleetText = `${aliveAllies}/${totalFleet}`;
+  if (hudCache.fleetText !== fleetText) {
+    hudCache.fleetText = fleetText;
+    fleetValEl.textContent = fleetText;
+  }
+
+  const bountyText = state.contractComplete
     ? 'CLAIM AT PORT'
     : `${state.bountySunk}/${state.bountyTarget} SUNK`;
-  goldBadgeEl.textContent = `🪙 ${state.gold}`;
+  if (hudCache.bountyText !== bountyText) {
+    hudCache.bountyText = bountyText;
+    bountyValEl.textContent = bountyText;
+  }
 
+  const goldText = `🪙 ${state.gold}`;
+  if (hudCache.goldText !== goldText) {
+    hudCache.goldText = goldText;
+    goldBadgeEl.textContent = goldText;
+  }
+
+  const contractReady = isActiveContractReadyToClaim();
+  let harborPromptText = '';
   if (canPromoteNow()) {
-    harborPromptEl.classList.remove('hidden');
-    harborPromptEl.textContent = '👑 PROMOTION READY — DOCK AT PORT ROYAL!';
+    harborPromptText = '👑 PROMOTION READY — DOCK AT PORT ROYAL!';
+  } else if (contractReady && state.unclaimedBounties > 0) {
+    harborPromptText = '⚓ RETURN TO PORT ROYAL — BOUNTY & CONTRACT READY!';
+  } else if (contractReady) {
+    harborPromptText = '⚓ RETURN TO PORT ROYAL TO CLAIM CONTRACT!';
   } else if (state.unclaimedBounties > 0) {
-    harborPromptEl.classList.remove('hidden');
-    harborPromptEl.textContent = state.contractComplete
+    harborPromptText = state.contractComplete
       ? '⚓ RETURN TO PORT ROYAL TO CLAIM BOUNTY!'
       : `⚓ PORT ROYAL: ${state.unclaimedBounties} REWARD${state.unclaimedBounties > 1 ? 'S' : ''} READY`;
-  } else {
-    harborPromptEl.classList.add('hidden');
+  }
+  if (hudCache.harborPromptText !== harborPromptText) {
+    hudCache.harborPromptText = harborPromptText;
+    if (harborPromptText) {
+      harborPromptEl.classList.remove('hidden');
+      harborPromptEl.textContent = harborPromptText;
+    } else {
+      harborPromptEl.classList.add('hidden');
+    }
+  }
+
+  // Compact Admiralty contract tracker (cached DOM writes)
+  const activeContract = state.activeContract;
+  const showContract = Boolean(activeContract && !state.gameOver);
+  if (hudCache.contractVisible !== showContract) {
+    hudCache.contractVisible = showContract;
+    contractTrackerEl.classList.toggle('hidden', !showContract);
+  }
+  if (showContract) {
+    if (hudCache.contractReady !== contractReady) {
+      hudCache.contractReady = contractReady;
+      contractTrackerEl.classList.toggle('ready', contractReady);
+    }
+    const cTitle = `${getContractIcon(activeContract.type)} ${activeContract.title.toUpperCase()}`;
+    if (hudCache.contractTitle !== cTitle) {
+      hudCache.contractTitle = cTitle;
+      ctTitleEl.textContent = cTitle;
+    }
+    const cCount = contractReady ? 'CLAIM' : `${activeContract.progress}/${activeContract.target}`;
+    if (hudCache.contractCount !== cCount) {
+      hudCache.contractCount = cCount;
+      ctCountEl.textContent = cCount;
+    }
+    const cObj = contractReady
+      ? `Return to Port Royal (+${activeContract.rewardGold} 🪙)`
+      : activeContract.objective;
+    if (hudCache.contractObjective !== cObj) {
+      hudCache.contractObjective = cObj;
+      ctObjectiveEl.textContent = cObj;
+    }
+    const ratio = contractReady
+      ? 1
+      : Math.round((activeContract.progress / Math.max(1, activeContract.target)) * 100) / 100;
+    if (hudCache.contractRatio !== ratio) {
+      hudCache.contractRatio = ratio;
+      ctBarFillEl.style.transform = `scaleX(${ratio})`;
+    }
+  }
+
+  // Dock-bar claim shortcut if a contract completes while already moored
+  const showDockClaim = Boolean(state.docked && contractReady && activeContract);
+  if (hudCache.dockClaimVisible !== showDockClaim) {
+    hudCache.dockClaimVisible = showDockClaim;
+    dockClaimBtn.classList.toggle('hidden', !showDockClaim);
+  }
+  if (showDockClaim) {
+    const claimTxt = `⚓ CLAIM CONTRACT (+${activeContract.rewardGold} 🪙)`;
+    if (hudCache.dockClaimText !== claimTxt) {
+      hudCache.dockClaimText = claimTxt;
+      dockClaimBtn.textContent = claimTxt;
+    }
   }
 
   if (state.player) {
     const hpPct = (state.player.hp / state.player.maxHp) * 100;
-    playerHpFillEl.style.width = `${hpPct}%`;
-    if (hpPct < 30) {
-      playerHpFillEl.style.background = 'linear-gradient(90deg, #d93b30, #ff6b57)';
-    } else if (hpPct < 60) {
-      playerHpFillEl.style.background = 'linear-gradient(90deg, #e0a32b, #ffd35c)';
-    } else {
-      playerHpFillEl.style.background = 'linear-gradient(90deg, #3ac96c, #6ef08f)';
+    const hpWidth = `${Math.round(hpPct * 10) / 10}%`;
+    if (hudCache.hpWidth !== hpWidth) {
+      hudCache.hpWidth = hpWidth;
+      playerHpFillEl.style.width = hpWidth;
+    }
+
+    const hpTier = hpPct < 30 ? 0 : (hpPct < 60 ? 1 : 2);
+    if (hudCache.hpTier !== hpTier) {
+      hudCache.hpTier = hpTier;
+      if (hpTier === 0) {
+        playerHpFillEl.style.background = 'linear-gradient(90deg, #d93b30, #ff6b57)';
+      } else if (hpTier === 1) {
+        playerHpFillEl.style.background = 'linear-gradient(90deg, #e0a32b, #ffd35c)';
+      } else {
+        playerHpFillEl.style.background = 'linear-gradient(90deg, #3ac96c, #6ef08f)';
+      }
     }
 
     const wf = getWindFactor(state.player.yaw);
-    if (wf > 1.12) {
-      windStatusEl.textContent = 'WIND: TAILWIND +';
-      windStatusEl.style.color = '#8ff5b0';
-    } else if (wf < 0.88) {
-      windStatusEl.textContent = 'WIND: HEADWIND -';
-      windStatusEl.style.color = '#ffad99';
-    } else {
-      windStatusEl.textContent = 'WIND: CROSSWIND';
-      windStatusEl.style.color = '#d6effc';
+    const windTier = wf > 1.12 ? 1 : (wf < 0.88 ? -1 : 0);
+    if (hudCache.windTier !== windTier) {
+      hudCache.windTier = windTier;
+      if (windTier === 1) {
+        windStatusEl.textContent = 'WIND: TAILWIND +';
+        windStatusEl.style.color = '#8ff5b0';
+      } else if (windTier === -1) {
+        windStatusEl.textContent = 'WIND: HEADWIND -';
+        windStatusEl.style.color = '#ffad99';
+      } else {
+        windStatusEl.textContent = 'WIND: CROSSWIND';
+        windStatusEl.style.color = '#d6effc';
+      }
     }
   }
 
   // Wind compass needle rotation (CSS 0deg = North)
-  const windDeg = THREE.MathUtils.radToDeg(-state.windAngle);
-  windNeedleEl.style.transform = `translate(-50%, -50%) rotate(${windDeg}deg)`;
+  if (hudCache.windAngle !== state.windAngle) {
+    hudCache.windAngle = state.windAngle;
+    const windDeg = THREE.MathUtils.radToDeg(-state.windAngle);
+    windNeedleEl.style.transform = `translate(-50%, -50%) rotate(${windDeg}deg)`;
+  }
 
   // Skill cooldown masks
-  const skillMap = [
-    ['fullsail', btnFullSail, cdFullSail],
-    ['repair', btnRepair, cdRepair],
-    ['grapeshot', btnGrapeShot, cdGrapeShot],
-  ];
-  for (const [key, btn, mask] of skillMap) {
+  for (let i = 0; i < SKILL_HUD_ITEMS.length; i++) {
+    const [key, btn, mask] = SKILL_HUD_ITEMS[i];
     const sk = state.skills[key];
-    if (sk.cd > 0) {
-      btn.disabled = true;
-      btn.classList.remove('ready');
-      mask.style.height = `${(sk.cd / sk.maxCd) * 100}%`;
-      mask.textContent = `${Math.ceil(sk.cd)}`;
-    } else {
-      btn.disabled = false;
-      btn.classList.add('ready');
-      mask.style.height = '0%';
-      mask.textContent = '';
+    const cache = hudCache.skills[i];
+    const isCooling = sk.cd > 0;
+    if (cache.disabled !== isCooling) {
+      cache.disabled = isCooling;
+      btn.disabled = isCooling;
+      btn.classList.toggle('ready', !isCooling);
+    }
+    const heightPct = isCooling ? Math.round((sk.cd / sk.maxCd) * 100) : 0;
+    if (cache.heightPct !== heightPct) {
+      cache.heightPct = heightPct;
+      mask.style.height = `${heightPct}%`;
+    }
+    const cdText = isCooling ? `${Math.ceil(sk.cd)}` : '';
+    if (cache.cdText !== cdText) {
+      cache.cdText = cdText;
+      mask.textContent = cdText;
+    }
+  }
+
+  // Per-side broadside reload HUD (cached, quantized scaleX updates)
+  const p = state.player;
+  const showBs = Boolean(p && p.alive && !state.docked && !state.gameOver);
+  if (hudCache.bsVisible !== showBs) {
+    hudCache.bsVisible = showBs;
+    broadsideHudEl.classList.toggle('hidden', !showBs);
+  }
+  if (showBs) {
+    const fallbackReload = getPlayerReloadTime();
+    const portReady = p.portCooldown <= 0;
+    const portRatio = portReady ? 1 : 1 - Math.min(1, p.portCooldown / (p.portReloadMax || fallbackReload));
+    const portQuant = portReady ? 1 : Math.round(portRatio * 50) / 50;
+    const portMode = portReady ? (p.portHasTarget ? 2 : 1) : 0;
+    if (hudCache.portFill !== portQuant) {
+      hudCache.portFill = portQuant;
+      bsPortFillEl.style.transform = `scaleX(${portQuant})`;
+    }
+    if (hudCache.portMode !== portMode) {
+      hudCache.portMode = portMode;
+      bsPortEl.classList.toggle('ready', portMode >= 1);
+      bsPortEl.classList.toggle('locked', portMode === 2);
+    }
+
+    const stbdReady = p.starboardCooldown <= 0;
+    const stbdRatio = stbdReady ? 1 : 1 - Math.min(1, p.starboardCooldown / (p.starboardReloadMax || fallbackReload));
+    const stbdQuant = stbdReady ? 1 : Math.round(stbdRatio * 50) / 50;
+    const stbdMode = stbdReady ? (p.starboardHasTarget ? 2 : 1) : 0;
+    if (hudCache.stbdFill !== stbdQuant) {
+      hudCache.stbdFill = stbdQuant;
+      bsStbdFillEl.style.transform = `scaleX(${stbdQuant})`;
+    }
+    if (hudCache.stbdMode !== stbdMode) {
+      hudCache.stbdMode = stbdMode;
+      bsStbdEl.classList.toggle('ready', stbdMode >= 1);
+      bsStbdEl.classList.toggle('locked', stbdMode === 2);
     }
   }
 }
 
 const camTarget = new THREE.Vector3();
+const camDesiredPos = new THREE.Vector3();
+const camDesiredTarget = new THREE.Vector3();
+let camCombatBlend = 0;
+let camLookAheadX = 0;
+let camLookAheadZ = 0;
+let camFocusX = 0;
+let camFocusZ = 0;
+
 function updateCamera(dt) {
-  if (!state.player) return;
+  const p = state.player;
+  if (!p) return;
   const cls = SHIP_CLASSES[state.rankIdx];
-  // Zoom in gently when moored at Port Royal to show off the docks, fort & lighthouse!
-  const zoomMul = state.docked ? 0.78 : 1.0;
-  const desiredPos = new THREE.Vector3(
-    state.player.x + 10,
-    cls.camHeight * zoomMul,
-    state.player.z + cls.camDist * zoomMul
-  );
-  camera.position.lerp(desiredPos, Math.min(1, dt * 4.0));
-  const lookZ = state.docked ? state.player.z + 4 : state.player.z - 6;
-  camTarget.lerp(new THREE.Vector3(state.player.x, 1.5, lookZ), Math.min(1, dt * 5.0));
-  camera.lookAt(camTarget);
+
+  if (state.docked) {
+    const calmLerp = Math.min(1, dt * 3.0);
+    camCombatBlend = THREE.MathUtils.lerp(camCombatBlend, 0, calmLerp);
+    camLookAheadX = THREE.MathUtils.lerp(camLookAheadX, 0, calmLerp);
+    camLookAheadZ = THREE.MathUtils.lerp(camLookAheadZ, 0, calmLerp);
+    camFocusX = THREE.MathUtils.lerp(camFocusX, 0, calmLerp);
+    camFocusZ = THREE.MathUtils.lerp(camFocusZ, 0, calmLerp);
+
+    // Zoom in gently when moored at Port Royal to show off the docks, fort & lighthouse!
+    const zoomMul = 0.78;
+    camDesiredPos.set(p.x + 10, cls.camHeight * zoomMul, p.z + cls.camDist * zoomMul);
+    camera.position.lerp(camDesiredPos, Math.min(1, dt * 4.0));
+    camDesiredTarget.set(p.x, 1.5, p.z + 4);
+    camTarget.lerp(camDesiredTarget, Math.min(1, dt * 5.0));
+    camera.lookAt(camTarget);
+  } else {
+    // Detect nearest active pirate for subtle portrait combat framing & zoom-out
+    let nearPir = null;
+    let nearDistSq = Infinity;
+    for (let i = 0; i < state.pirates.length; i++) {
+      const pir = state.pirates[i];
+      if (!pir.alive) continue;
+      const dx = pir.x - p.x;
+      const dz = pir.z - p.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < nearDistSq) {
+        nearDistSq = dSq;
+        nearPir = pir;
+      }
+    }
+
+    let targetCombat = 0;
+    let wantFocusX = 0;
+    let wantFocusZ = 0;
+    if (nearPir && p.alive) {
+      const nearDist = Math.sqrt(nearDistSq);
+      const combatRange = Math.max(PIRATE_AGGRO_RANGE, p.broadsideRange * 2.15);
+      if (nearPir.aiState === 'ENGAGE' && nearDist < combatRange * 1.15) {
+        targetCombat = THREE.MathUtils.clamp(
+          1 - (nearDist - p.broadsideRange) / (combatRange * 0.9),
+          0.35,
+          1.0
+        );
+      } else if (nearDist < combatRange) {
+        targetCombat = THREE.MathUtils.clamp(
+          1 - (nearDist - p.broadsideRange) / (combatRange - p.broadsideRange * 0.5),
+          0,
+          0.85
+        );
+      }
+      if (targetCombat > 0.05 && nearDist > 0.01) {
+        const pull = Math.min(6.5, nearDist * 0.22);
+        wantFocusX = ((nearPir.x - p.x) / nearDist) * pull;
+        wantFocusZ = ((nearPir.z - p.z) / nearDist) * pull;
+      }
+    }
+
+    const blendRate = targetCombat > camCombatBlend ? 1.8 : 1.1;
+    camCombatBlend = THREE.MathUtils.lerp(camCombatBlend, targetCombat, Math.min(1, dt * blendRate));
+    camFocusX = THREE.MathUtils.lerp(camFocusX, wantFocusX, Math.min(1, dt * 2.0));
+    camFocusZ = THREE.MathUtils.lerp(camFocusZ, wantFocusZ, Math.min(1, dt * 2.0));
+
+    // Gentle heading look-ahead so portrait players see upcoming waters in all headings
+    const fwdX = -Math.sin(p.yaw);
+    const fwdZ = -Math.cos(p.yaw);
+    const speedFrac = p.maxSpeed > 0 ? THREE.MathUtils.clamp(p.speed / p.maxSpeed, 0, 1.2) : 0;
+    const aheadDist = (4.5 + cls.radius * 0.45) * speedFrac * (1 - camCombatBlend * 0.35);
+    camLookAheadX = THREE.MathUtils.lerp(camLookAheadX, fwdX * aheadDist, Math.min(1, dt * 2.2));
+    camLookAheadZ = THREE.MathUtils.lerp(camLookAheadZ, fwdZ * aheadDist, Math.min(1, dt * 2.2));
+
+    const isPortrait = camera.aspect < 0.78;
+    const zoomMul = 1.0 + camCombatBlend * (isPortrait ? 0.17 : 0.09);
+    const offX = camLookAheadX + camFocusX * camCombatBlend;
+    const offZ = camLookAheadZ + camFocusZ * camCombatBlend;
+
+    camDesiredPos.set(
+      p.x + 10 + offX * 0.7,
+      cls.camHeight * zoomMul,
+      p.z + cls.camDist * zoomMul + offZ * 0.7
+    );
+    camera.position.lerp(camDesiredPos, Math.min(1, dt * 4.0));
+    camDesiredTarget.set(p.x + offX, 1.5, p.z - 2.5 + offZ);
+    camTarget.lerp(camDesiredTarget, Math.min(1, dt * 5.0));
+    camera.lookAt(camTarget);
+  }
 
   // Keep directional sun shadow frustum centered on player
-  sunLight.position.set(state.player.x + 42, 76, state.player.z + 32);
-  sunLight.target.position.set(state.player.x, 0, state.player.z);
+  sunLight.position.set(p.x + 42, 76, p.z + 32);
+  sunLight.target.position.set(p.x, 0, p.z);
+}
+
+// ============================================================================
+// SCREEN-EDGE OFF-SCREEN TARGET INDICATORS
+// ============================================================================
+const tmpIndCam = new THREE.Vector3();
+const tmpIndProj = new THREE.Vector3();
+
+const edgeIndicatorSlots = [
+  {
+    key: 'pirate',
+    el: indPirateEl,
+    arrowEl: indPirateArrowEl,
+    labelEl: indPirateLabelEl,
+    visible: false,
+    x: NaN,
+    y: NaN,
+    deg: NaN,
+    label: '',
+    isBoss: false,
+    wantVisible: false,
+    wantX: 0,
+    wantY: 0,
+    wantDeg: 0,
+    wantLabel: '',
+    wantBoss: false,
+  },
+  {
+    key: 'merchant',
+    el: indMerchantEl,
+    arrowEl: indMerchantArrowEl,
+    labelEl: indMerchantLabelEl,
+    visible: false,
+    x: NaN,
+    y: NaN,
+    deg: NaN,
+    label: '',
+    isBoss: false,
+    wantVisible: false,
+    wantX: 0,
+    wantY: 0,
+    wantDeg: 0,
+    wantLabel: '',
+    wantBoss: false,
+  },
+  {
+    key: 'port',
+    el: indPortEl,
+    arrowEl: indPortArrowEl,
+    labelEl: indPortLabelEl,
+    visible: false,
+    x: NaN,
+    y: NaN,
+    deg: NaN,
+    label: '',
+    isBoss: false,
+    wantVisible: false,
+    wantX: 0,
+    wantY: 0,
+    wantDeg: 0,
+    wantLabel: '',
+    wantBoss: false,
+  },
+];
+
+function computeIndicatorPlacement(slot, wx, wy, wz, label, isBoss, bounds) {
+  tmpIndCam.set(wx, wy, wz).applyMatrix4(camera.matrixWorldInverse);
+  tmpIndProj.set(wx, wy, wz).project(camera);
+
+  const isBehind = tmpIndCam.z >= -0.25 || tmpIndProj.z > 1;
+  const sx = (tmpIndProj.x * 0.5 + 0.5) * shellWidth;
+  const sy = (-tmpIndProj.y * 0.5 + 0.5) * shellHeight;
+
+  // Hysteresis avoids edge flickering as targets enter/leave the viewport
+  const pad = slot.visible ? 14 : 0;
+  const onScreen =
+    !isBehind &&
+    sx >= bounds.onMinX + pad &&
+    sx <= bounds.onMaxX - pad &&
+    sy >= bounds.onMinY + pad &&
+    sy <= bounds.onMaxY - pad;
+
+  if (onScreen) {
+    slot.wantVisible = false;
+    return;
+  }
+
+  let vx = tmpIndCam.x;
+  let vy = -tmpIndCam.y;
+  if (Math.hypot(vx, vy) < 1e-4) {
+    vx = 0;
+    vy = -1;
+  }
+
+  const tx = Math.abs(vx) > 1e-5 ? bounds.hx / Math.abs(vx) : Infinity;
+  const ty = Math.abs(vy) > 1e-5 ? bounds.hy / Math.abs(vy) : Infinity;
+  const t = Math.min(tx, ty);
+  let ex = bounds.cx + vx * t;
+  let ey = bounds.cy + vy * t;
+
+  // Keep clear of top-left harbor prompt & compact contract tracker
+  if (bounds.topLeftBottom > bounds.minY && ex < bounds.topLeftRight && ey < bounds.topLeftBottom) {
+    if (ey <= bounds.minY + 4 && bounds.topLeftRight < bounds.radarLeft - 24) {
+      ex = Math.max(ex, bounds.topLeftRight);
+    } else {
+      ey = Math.max(ey, bounds.topLeftBottom);
+    }
+  }
+
+  // Keep clear of top-right radar widget
+  if (ex > bounds.radarLeft && ey < bounds.radarBottom) {
+    if (ey <= bounds.minY + 4) {
+      ex = Math.min(ex, bounds.radarLeft);
+    } else {
+      ey = Math.max(ey, bounds.radarBottom);
+    }
+  }
+
+  // Keep clear of bottom-right skills column
+  if (ex > bounds.skillsLeft && ey > bounds.skillsTop) {
+    if (ey >= bounds.maxY - 4) {
+      ex = Math.min(ex, bounds.skillsLeft);
+    } else if (ey - bounds.skillsTop < ex - bounds.skillsLeft) {
+      ey = Math.min(ey, bounds.skillsTop);
+    } else {
+      ex = Math.min(ex, bounds.skillsLeft);
+    }
+  }
+
+  ex = THREE.MathUtils.clamp(ex, bounds.minX, bounds.maxX);
+  ey = THREE.MathUtils.clamp(ey, bounds.minY, bounds.maxY);
+
+  slot.wantVisible = true;
+  slot.wantX = ex;
+  slot.wantY = ey;
+  slot.wantDeg = Math.round(Math.atan2(vx, -vy) * (180 / Math.PI));
+  slot.wantLabel = label;
+  slot.wantBoss = isBoss;
+}
+
+const indBounds = {
+  minX: 26,
+  maxX: 364,
+  minY: 124,
+  maxY: 800,
+  cx: 195,
+  cy: 462,
+  hx: 169,
+  hy: 338,
+  onMinX: 22,
+  onMaxX: 368,
+  onMinY: 96,
+  onMaxY: 792,
+  topLeftRight: 214,
+  topLeftBottom: 124,
+  radarLeft: 268,
+  radarBottom: 232,
+  skillsLeft: 282,
+  skillsTop: 588,
+};
+
+function updateEdgeIndicators() {
+  const p = state.player;
+  const active = Boolean(p && p.alive && !state.docked && !state.gameOver && shellWidth > 0 && shellHeight > 0);
+
+  if (!active) {
+    for (let i = 0; i < edgeIndicatorSlots.length; i++) {
+      const slot = edgeIndicatorSlots[i];
+      if (slot.visible) {
+        slot.visible = false;
+        slot.el.classList.add('hidden');
+      }
+    }
+    return;
+  }
+
+  // Ensure camera world matrix matches this frame's lookAt before projecting
+  camera.updateMatrixWorld();
+
+  const safe = cachedSafeInsets;
+  const hasHarborPrompt = Boolean(hudCache.harborPromptText);
+  const hasContractTracker = Boolean(hudCache.contractVisible);
+  const topHudClear = 124;
+  indBounds.minX = safe.left + 26;
+  indBounds.maxX = Math.max(indBounds.minX + 10, shellWidth - safe.right - 26);
+  indBounds.minY = safe.top + topHudClear;
+  indBounds.maxY = Math.max(indBounds.minY + 10, shellHeight - safe.bottom - 44);
+  indBounds.cx = (indBounds.minX + indBounds.maxX) * 0.5;
+  indBounds.cy = (indBounds.minY + indBounds.maxY) * 0.5;
+  indBounds.hx = (indBounds.maxX - indBounds.minX) * 0.5;
+  indBounds.hy = (indBounds.maxY - indBounds.minY) * 0.5;
+
+  indBounds.onMinX = safe.left + 22;
+  indBounds.onMaxX = shellWidth - safe.right - 22;
+  indBounds.onMinY = safe.top + 96;
+  indBounds.onMaxY = shellHeight - safe.bottom - 52;
+
+  indBounds.radarLeft = shellWidth - safe.right - 122;
+  indBounds.radarBottom = safe.top + 232;
+  const compactWidth = shellWidth <= 400;
+  const trackerMaxW = compactWidth ? 186 : 208;
+  indBounds.topLeftRight = Math.min(indBounds.radarLeft - 12, safe.left + 12 + trackerMaxW + 18);
+  let topLeftClearH = 0;
+  if (hasHarborPrompt && hasContractTracker) {
+    topLeftClearH = compactWidth ? 222 : 212;
+  } else if (hasContractTracker) {
+    topLeftClearH = 178;
+  } else if (hasHarborPrompt) {
+    topLeftClearH = 162;
+  }
+  indBounds.topLeftBottom = topLeftClearH > 0 ? safe.top + topLeftClearH : indBounds.minY;
+  indBounds.skillsLeft = shellWidth - safe.right - 106;
+  indBounds.skillsTop = shellHeight - safe.bottom - (shellHeight <= 640 ? 222 : 256);
+
+  // 1. Nearest hostile pirate / boss
+  const pirateSlot = edgeIndicatorSlots[0];
+  let nearPir = null;
+  let nearPirDistSq = Infinity;
+  for (let i = 0; i < state.pirates.length; i++) {
+    const pir = state.pirates[i];
+    if (!pir.alive) continue;
+    const dx = pir.x - p.x;
+    const dz = pir.z - p.z;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < nearPirDistSq) {
+      nearPirDistSq = dSq;
+      nearPir = pir;
+    }
+  }
+  if (nearPir) {
+    const d = Math.sqrt(nearPirDistSq);
+    const dm = Math.max(5, Math.round(d / 5) * 5);
+    const lbl = nearPir.isBoss ? `BOSS ${dm}m` : `${dm}m`;
+    computeIndicatorPlacement(pirateSlot, nearPir.x, 2.6, nearPir.z, lbl, Boolean(nearPir.isBoss), indBounds);
+  } else {
+    pirateSlot.wantVisible = false;
+  }
+
+  // 2. Active merchant convoy during escort
+  const merchantSlot = edgeIndicatorSlots[1];
+  if (state.merchant && state.merchant.alive) {
+    const m = state.merchant;
+    const d = Math.hypot(m.x - p.x, m.z - p.z);
+    const dm = Math.max(5, Math.round(d / 5) * 5);
+    computeIndicatorPlacement(merchantSlot, m.x, 2.6, m.z, `CONVOY ${dm}m`, false, indBounds);
+  } else {
+    merchantSlot.wantVisible = false;
+  }
+
+  // 3. Port Royal when relevant (bounties, contract ready to claim, promotion, low hull, or escorting convoy home)
+  const portSlot = edgeIndicatorSlots[2];
+  const portRelevant = Boolean(
+    state.harbor &&
+      (state.contractComplete ||
+        state.unclaimedBounties > 0 ||
+        isActiveContractReadyToClaim() ||
+        canPromoteNow() ||
+        p.hp / p.maxHp <= 0.38 ||
+        (state.merchant && state.merchant.alive))
+  );
+  if (portRelevant) {
+    const h = state.harbor;
+    const d = Math.hypot(h.dockX - p.x, h.dockZ - p.z);
+    const dm = Math.max(5, Math.round(d / 5) * 5);
+    computeIndicatorPlacement(portSlot, h.dockX, 2.5, h.dockZ, `PORT ${dm}m`, false, indBounds);
+  } else {
+    portSlot.wantVisible = false;
+  }
+
+  // Separate any visible indicators that would overlap on the same edge
+  for (let i = 0; i < edgeIndicatorSlots.length; i++) {
+    const a = edgeIndicatorSlots[i];
+    if (!a.wantVisible) continue;
+    for (let j = i + 1; j < edgeIndicatorSlots.length; j++) {
+      const b = edgeIndicatorSlots[j];
+      if (!b.wantVisible) continue;
+      const dx = b.wantX - a.wantX;
+      const dy = b.wantY - a.wantY;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 44) {
+        const push = (44 - dist) * 0.5;
+        const onVerticalEdge =
+          Math.abs(a.wantX - indBounds.minX) < 6 || Math.abs(a.wantX - indBounds.maxX) < 6;
+        if (onVerticalEdge) {
+          const dir = dy >= 0 ? 1 : -1;
+          a.wantY = THREE.MathUtils.clamp(a.wantY - dir * push, indBounds.minY, indBounds.maxY);
+          b.wantY = THREE.MathUtils.clamp(b.wantY + dir * push, indBounds.minY, indBounds.maxY);
+        } else {
+          const dir = dx >= 0 ? 1 : -1;
+          a.wantX = THREE.MathUtils.clamp(a.wantX - dir * push, indBounds.minX, indBounds.maxX);
+          b.wantX = THREE.MathUtils.clamp(b.wantX + dir * push, indBounds.minX, indBounds.maxX);
+        }
+      }
+    }
+  }
+
+  // Commit minimal DOM style writes only when quantized values changed
+  for (let i = 0; i < edgeIndicatorSlots.length; i++) {
+    const slot = edgeIndicatorSlots[i];
+    if (slot.visible !== slot.wantVisible) {
+      slot.visible = slot.wantVisible;
+      slot.el.classList.toggle('hidden', !slot.visible);
+    }
+    if (!slot.visible) continue;
+
+    const qx = Math.round(slot.wantX * 2) / 2;
+    const qy = Math.round(slot.wantY * 2) / 2;
+    if (slot.x !== qx || slot.y !== qy) {
+      slot.x = qx;
+      slot.y = qy;
+      slot.el.style.transform = `translate3d(${qx}px, ${qy}px, 0)`;
+    }
+    if (slot.deg !== slot.wantDeg) {
+      slot.deg = slot.wantDeg;
+      slot.arrowEl.style.transform = `rotate(${slot.deg}deg)`;
+    }
+    if (slot.label !== slot.wantLabel) {
+      slot.label = slot.wantLabel;
+      slot.labelEl.textContent = slot.label;
+    }
+    if (slot.key === 'pirate' && slot.isBoss !== slot.wantBoss) {
+      slot.isBoss = slot.wantBoss;
+      slot.el.classList.toggle('is-boss', slot.isBoss);
+    }
+  }
 }
 
 // ============================================================================
 // MAIN LOOP
 // ============================================================================
 let lastTs = performance.now();
+const RADAR_UPDATE_INTERVAL = 0.05; // 20 Hz radar redraw
+let radarAccum = RADAR_UPDATE_INTERVAL;
+let lastRegionLabel = '';
 
 function drawRadar() {
   const p = state.player;
@@ -2173,7 +4382,10 @@ function drawRadar() {
     radarCtx.arc(rx, ry, ir * 0.72, 0, Math.PI * 2);
     radarCtx.fill();
   }
-  regionLabelEl.textContent = nearestRegion;
+  if (nearestRegion !== lastRegionLabel) {
+    lastRegionLabel = nearestRegion;
+    regionLabelEl.textContent = nearestRegion;
+  }
 
   // Salvage crates (gold diamonds)
   for (const c of state.crates) {
@@ -2259,11 +4471,12 @@ function drawRadar() {
     }
     const rx = cx + dx * scale;
     const ry = cy + dz * scale;
-    radarCtx.fillStyle = state.unclaimedBounties > 0 ? '#ffe066' : '#8be2ff';
+    const portHasRewards = state.unclaimedBounties > 0 || isActiveContractReadyToClaim();
+    radarCtx.fillStyle = portHasRewards ? '#ffe066' : '#8be2ff';
     radarCtx.strokeStyle = '#142636';
     radarCtx.lineWidth = 1.2;
     radarCtx.beginPath();
-    radarCtx.arc(rx, ry, state.unclaimedBounties > 0 ? 4.4 : 3.6, 0, Math.PI * 2);
+    radarCtx.arc(rx, ry, portHasRewards ? 4.4 : 3.6, 0, Math.PI * 2);
     radarCtx.fill();
     radarCtx.stroke();
   }
@@ -2285,8 +4498,21 @@ function drawRadar() {
 
 function animate(ts) {
   requestAnimationFrame(animate);
-  const dt = Math.min(0.05, (ts - lastTs) / 1000);
+  if (resetClockOnNextFrame) {
+    lastTs = ts;
+    resetClockOnNextFrame = false;
+  }
+  const rawDt = (ts - lastTs) / 1000;
   lastTs = ts;
+  const dt = rawDt > 0 ? Math.min(0.05, rawDt) : 0;
+
+  if (state.paused) {
+    if (!document.hidden) {
+      renderer.render(scene, camera);
+    }
+    return;
+  }
+
   state.time += dt;
 
   // Gently shift wind direction every ~28s
@@ -2297,10 +4523,12 @@ function animate(ts) {
   }
 
   // Skill timers
-  for (const key of Object.keys(state.skills)) {
-    const sk = state.skills[key];
-    if (sk.cd > 0) sk.cd = Math.max(0, sk.cd - dt);
-    if (sk.active > 0) sk.active = Math.max(0, sk.active - dt);
+  if (state.running && !state.shopOpen) {
+    for (let i = 0; i < SKILL_KEYS.length; i++) {
+      const sk = state.skills[SKILL_KEYS[i]];
+      if (sk.cd > 0) sk.cd = Math.max(0, sk.cd - dt);
+      if (sk.active > 0) sk.active = Math.max(0, sk.active - dt);
+    }
   }
 
   updateOcean(state.time);
@@ -2311,15 +4539,24 @@ function animate(ts) {
     updateMerchant(dt);
     updatePirates(dt);
     updateHarborDock(dt);
+    updateShoreFoam(state.time);
     updateSalvageCrates(dt);
+    updatePendingShots(dt);
     updateProjectiles(dt);
     updateParticlesAndWakes(dt);
     updateCamera(dt);
+    updateEdgeIndicators();
     updateHUD();
-    drawRadar();
+    radarAccum += dt;
+    if (radarAccum >= RADAR_UPDATE_INTERVAL) {
+      radarAccum = 0;
+      drawRadar();
+    }
   }
 
-  renderer.render(scene, camera);
+  if (!document.hidden) {
+    renderer.render(scene, camera);
+  }
 }
 
 // ============================================================================
@@ -2336,9 +4573,9 @@ async function init() {
       loadGLB(`${base}models/ship_of_the_line.glb`),
       loadGLB(`${base}models/pirate_sloop.glb`),
       loadGLB(`${base}models/pirate_brig.glb`),
-      loadGLB(`${base}models/merchant_ship.glb`),
-      loadGLB(`${base}models/tropical_island.glb`),
-      loadGLB(`${base}models/port_royal_harbor.glb`),
+      loadGLB(`${base}models/merchant_ship.glb`, 'ship'),
+      loadGLB(`${base}models/tropical_island.glb`, 'island'),
+      loadGLB(`${base}models/port_royal_harbor.glb`, 'harbor'),
     ]);
     assets.navalSloop = navalSloop;
     assets.navalBrig = navalBrig;
@@ -2352,7 +4589,10 @@ async function init() {
 
     loadCareer();
     buildIslands();
-    startWave(state.wave);
+    startWave(state.wave, { reason: 'init' });
+    if (document.hidden) {
+      pauseGame('hidden');
+    }
     requestAnimationFrame(animate);
   } catch (err) {
     console.error('Failed to load GLB models:', err);
