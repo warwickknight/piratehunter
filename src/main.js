@@ -2328,16 +2328,17 @@ function animate(ts) {
 async function init() {
   showToast('LOADING 3D FLEET...', 5000);
   try {
+    const base = import.meta.env.BASE_URL;
     const [navalSloop, navalBrig, navalFrigate, shipOfTheLine, pirateSloop, pirateBrig, merchantShip, island, portRoyal] = await Promise.all([
-      loadGLB('/models/naval_sloop.glb'),
-      loadGLB('/models/naval_brig.glb'),
-      loadGLB('/models/naval_frigate.glb'),
-      loadGLB('/models/ship_of_the_line.glb'),
-      loadGLB('/models/pirate_sloop.glb'),
-      loadGLB('/models/pirate_brig.glb'),
-      loadGLB('/models/merchant_ship.glb'),
-      loadGLB('/models/tropical_island.glb'),
-      loadGLB('/models/port_royal_harbor.glb'),
+      loadGLB(`${base}models/naval_sloop.glb`),
+      loadGLB(`${base}models/naval_brig.glb`),
+      loadGLB(`${base}models/naval_frigate.glb`),
+      loadGLB(`${base}models/ship_of_the_line.glb`),
+      loadGLB(`${base}models/pirate_sloop.glb`),
+      loadGLB(`${base}models/pirate_brig.glb`),
+      loadGLB(`${base}models/merchant_ship.glb`),
+      loadGLB(`${base}models/tropical_island.glb`),
+      loadGLB(`${base}models/port_royal_harbor.glb`),
     ]);
     assets.navalSloop = navalSloop;
     assets.navalBrig = navalBrig;
