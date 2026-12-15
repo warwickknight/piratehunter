@@ -1432,7 +1432,7 @@ function fireBroadside(ship, side, isGrapeShot = false, isChainShot = false) {
   const dmg = Math.round(baseDmg * dmgMul);
 
   if (ship.team === 'player' || Math.hypot(ship.x - (state.player?.x || 0), ship.z - (state.player?.z || 0)) < 90) {
-    sfx.playCannon(isGrapeShot || ship.cannons >= 5);
+    sfx.playCannon(isGrapeShot || ship.cannons >= 5, isChainShot);
   }
 
   for (let idx = 0; idx < count; idx++) {
@@ -3331,7 +3331,7 @@ function damageShip(ship, amount, hitX, hitY, hitZ, { isRaking = false, isChainS
 
   spawnParticles(hitX, hitY, hitZ, isRaking ? 9 : 5, 0xd8a86a, 3, 7, 0.35, 0.65, -14, 0.3, 0.65);
   spawnParticles(hitX, hitY, hitZ, isRaking ? 6 : 3, isRaking ? 0xffe066 : 0xffaa3b, 2, 5, 0.18, 0.32, 1, 0.35, 0.6);
-  sfx.playHit();
+  sfx.playHit(isRaking);
 
   if (ship.hp <= 0) {
     ship.alive = false;
@@ -4907,6 +4907,7 @@ function updateWeather(dt) {
   scene.background.copy(_tmpSky);
   scene.fog.color.copy(fogCalm).lerp(fogSquall, sq.intensity);
   sunLight.intensity = THREE.MathUtils.lerp(1.85, 1.05, sq.intensity);
+  sfx.setSquallLevel(sq.intensity);
 }
 
 const _collisionShips = [];
@@ -4985,9 +4986,9 @@ function resolveShipCollisions(dt) {
         const dmgToB = Math.round((14 + aBowAlign * 22) * (massA / massB) ** 0.45 * speedFactor);
         const dmgToA = Math.round((14 + bBowAlign * 22) * (massB / massA) ** 0.45 * speedFactor);
 
-        // Foam spray + wood crunch VFX
+        // Foam spray + heavy ramming timber crunch SFX
         spawnParticles(hitX, 1.4, hitZ, 8, 0xeaf9ff, 2.5, 6.5, 0.35, 0.65, -10, 0.45, 0.85);
-        sfx.playCannon(false);
+        sfx.playRam();
 
         if (dmgToB >= 6) {
           damageShip(b, dmgToB, hitX, 1.8, hitZ);
