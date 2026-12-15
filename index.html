@@ -9,6 +9,8 @@
   <body>
     <div id="phone-shell">
       <canvas id="game-canvas"></canvas>
+      <div id="rain-overlay" class="rain-overlay hidden" aria-hidden="true"></div>
+      <div id="damage-popups" class="damage-popups" aria-hidden="true"></div>
 
       <!-- TOP HUD BAR -->
       <div id="top-hud">
@@ -186,6 +188,11 @@
             <span class="skill-name">GRAPE SHOT</span>
             <div class="cooldown-mask" id="cd-grapeshot"></div>
           </button>
+          <button id="skill-chainshot" class="skill-btn" type="button" title="Chain Shot (Shred Enemy Sails)">
+            <span class="skill-icon">⛓</span>
+            <span class="skill-name">CHAIN SHOT</span>
+            <div class="cooldown-mask" id="cd-chainshot"></div>
+          </button>
         </div>
       </div>
 
@@ -287,6 +294,28 @@
           <h1>VOYAGE PAUSED</h1>
           <p id="pause-desc">Your fleet is holding position safely while you were away.</p>
           <button id="pause-resume-btn" class="overlay-btn" type="button">RESUME VOYAGE</button>
+        </div>
+      </div>
+
+      <!-- TITLE & FACTION COMMISSION OVERLAY -->
+      <div id="title-overlay" class="overlay title-overlay">
+        <div class="overlay-card title-card">
+          <div class="overlay-badge">CARIBBEAN NAVAL COMMAND</div>
+          <h1 class="title-logo">⚓ PIRATE HUNTER</h1>
+          <p class="title-sub">Choose your naval commission. Hunt raiders, cross the T for raking crits, and earn promotion to Commodore.</p>
+          <div class="faction-grid">
+            <button id="faction-british" class="faction-btn active" type="button">
+              <div class="faction-swatch british-swatch"></div>
+              <div class="faction-name">ROYAL NAVY</div>
+              <div class="faction-desc">Cream Sails • Red Ensign</div>
+            </button>
+            <button id="faction-spanish" class="faction-btn" type="button">
+              <div class="faction-swatch spanish-swatch"></div>
+              <div class="faction-name">SPANISH ARMADA</div>
+              <div class="faction-desc">Crimson & Gold Sails</div>
+            </button>
+          </div>
+          <button id="title-start-btn" class="overlay-btn" type="button">SET SAIL</button>
         </div>
       </div>
 

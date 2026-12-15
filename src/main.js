@@ -101,9 +101,18 @@ const btnStanceProtect = document.getElementById('stance-protect');
 const btnFullSail = document.getElementById('skill-fullsail');
 const btnRepair = document.getElementById('skill-repair');
 const btnGrapeShot = document.getElementById('skill-grapeshot');
+const btnChainShot = document.getElementById('skill-chainshot');
 const cdFullSail = document.getElementById('cd-fullsail');
 const cdRepair = document.getElementById('cd-repair');
 const cdGrapeShot = document.getElementById('cd-grapeshot');
+const cdChainShot = document.getElementById('cd-chainshot');
+
+const damagePopupsEl = document.getElementById('damage-popups');
+const rainOverlayEl = document.getElementById('rain-overlay');
+const titleOverlayEl = document.getElementById('title-overlay');
+const factionBritishBtn = document.getElementById('faction-british');
+const factionSpanishBtn = document.getElementById('faction-spanish');
+const titleStartBtn = document.getElementById('title-start-btn');
 
 const pauseOverlayEl = document.getElementById('pause-overlay');
 const pauseDescEl = document.getElementById('pause-desc');
@@ -445,6 +454,7 @@ const state = {
   gold: 0,
   xp: 0,
   rankIdx: 0,
+  faction: 'british', // 'british' | 'spanish'
   upgrades: { hull: 0, cannons: 0, speed: 0 },
   shopOpen: false,
   paused: false,
@@ -452,17 +462,20 @@ const state = {
   stance: 'LINE', // 'LINE' | 'PROTECT'
   windAngle: THREE.MathUtils.degToRad(35),
   windChangeTimer: 28,
+  squall: { active: false, timer: 55, intensity: 0 },
   player: null,
   escorts: [],
   merchant: null,
   pirates: [],
   islands: [],
+  forts: [],
   harbor: null,
   crates: [],
   skills: {
     fullsail: { cd: 0, maxCd: 12, active: 0 },
     repair: { cd: 0, maxCd: 16 },
     grapeshot: { cd: 0, maxCd: 10 },
+    chainshot: { cd: 0, maxCd: 14 },
   },
 };
 
@@ -472,6 +485,7 @@ function saveCareer() {
       SAVE_KEY,
       JSON.stringify({
         rankIdx: state.rankIdx,
+        faction: state.faction,
         xp: state.xp,
         gold: state.gold,
         wave: state.wave,
@@ -503,6 +517,7 @@ function loadCareer() {
     if (Number.isFinite(data.xp)) state.xp = Math.max(0, Math.floor(data.xp));
     if (Number.isFinite(data.gold)) state.gold = Math.max(0, Math.floor(data.gold));
     if (Number.isFinite(data.wave)) state.wave = Math.max(1, Math.floor(data.wave));
+    if (data.faction === 'spanish' || data.faction === 'british') state.faction = data.faction;
     if (data.upgrades && typeof data.upgrades === 'object') {
       const hull = Number.isFinite(data.upgrades.hull) ? Math.floor(data.upgrades.hull) : 0;
       const cannons = Number.isFinite(data.upgrades.cannons) ? Math.floor(data.upgrades.cannons) : 0;
@@ -564,10 +579,58 @@ const assets = {
   shipOfTheLine: null,
   pirateSloop: null,
   pirateBrig: null,
+  pirateGalleon: null,
   merchantShip: null,
   island: null,
+  pirateCove: null,
+  volcanicAtoll: null,
   portRoyal: null,
 };
+
+const _popupProj = new THREE.Vector3();
+function spawnDamagePopup(wx, wy, wz, text, kind = '') {
+  if (!damagePopupsEl) return;
+  _popupProj.set(wx, wy, wz).project(camera);
+  if (_popupProj.z > 1) return;
+  const rect = phoneShell.getBoundingClientRect();
+  const sx = (_popupProj.x * 0.5 + 0.5) * rect.width;
+  const sy = (-_popupProj.y * 0.5 + 0.5) * rect.height;
+  if (sx < -40 || sx > rect.width + 40 || sy < -40 || sy > rect.height + 40) return;
+
+  const el = document.createElement('div');
+  el.className = `dmg-pop${kind ? ` ${kind}` : ''}`;
+  el.textContent = text;
+  el.style.left = `${sx}px`;
+  el.style.top = `${sy}px`;
+  damagePopupsEl.appendChild(el);
+  setTimeout(() => el.remove(), 960);
+}
+
+function applyFactionPalette(visual, team) {
+  if (team !== 'player' && team !== 'ally') return;
+  if (state.faction !== 'spanish') return;
+  visual.traverse((child) => {
+    if (!child.isMesh) return;
+    const isSail = hasAncestorNamed(child, 'Sails');
+    const isFlag = hasAncestorNamed(child, 'Flag');
+    const mats = Array.isArray(child.material) ? child.material : [child.material];
+    const cloned = mats.map((m) => {
+      if (!m) return m;
+      if (isSail) {
+        const cm = m.clone();
+        cm.color.setHex(0xb8241d);
+        return cm;
+      }
+      if (isFlag && m.name && m.name.includes('White')) {
+        const cm = m.clone();
+        cm.color.setHex(0xf2be38);
+        return cm;
+      }
+      return m;
+    });
+    child.material = Array.isArray(child.material) ? cloned : cloned[0];
+  });
+}
 
 function hasAncestorNamed(obj, targetName) {
   let cur = obj;
@@ -756,6 +819,7 @@ function createShip({
 
   const visual = modelTemplate.clone(true);
   visual.scale.setScalar(scale);
+  applyFactionPalette(visual, team);
   root.add(visual);
 
   // Locate animatable sub-parts from our Blender hierarchy!
@@ -820,6 +884,8 @@ function createShip({
     starboardHasTarget: false,
     wakeTimer: 0,
     hitFlash: 0,
+    sailSlowTimer: 0,
+    damageSmokeTimer: 0,
     aiPhase: Math.random() * Math.PI * 2,
     aiOrbitDir: Math.random() < 0.5 ? 1 : -1,
     aiState: 'PATROL', // 'PATROL' | 'ENGAGE'
@@ -1166,14 +1232,14 @@ const pendingShotPool = Array.from({ length: MAX_PENDING_SHOTS }, () => ({
 }));
 let pendingShotCount = 0;
 
-function launchCannonShot(ship, fwdX, fwdZ, dirX, dirZ, yOff, dmg, isGrapeShot) {
+function launchCannonShot(ship, fwdX, fwdZ, dirX, dirZ, yOff, dmg, isGrapeShot, isChainShot = false) {
   if (!ship || !ship.alive || state.gameOver) return;
   const sx = ship.x + fwdX * yOff + dirX * ship.beamOffset;
   const sz = ship.z + fwdZ * yOff + dirZ * ship.beamOffset;
   const sy = ship.cannonY;
 
   // Muzzle flash & smoke puff
-  spawnParticles(sx, sy, sz, 2, 0xffd26a, 1.5, 3.5, 0.14, 0.24, 2, 0.4, 0.7);
+  spawnParticles(sx, sy, sz, 2, isChainShot ? 0x7ce6ff : 0xffd26a, 1.5, 3.5, 0.14, 0.24, 2, 0.4, 0.7);
   spawnParticles(sx + dirX * 0.6, sy, sz + dirZ * 0.6, 3, 0xe8edf0, 1.8, 4.2, 0.45, 0.85, 1.5, 0.6, 1.25);
 
   const spread = isGrapeShot ? (Math.random() - 0.5) * 0.28 : (Math.random() - 0.5) * 0.08;
@@ -1181,7 +1247,7 @@ function launchCannonShot(ship, fwdX, fwdZ, dirX, dirZ, yOff, dmg, isGrapeShot) 
   const sa = Math.sin(spread);
   const vxDir = dirX * ca - dirZ * sa;
   const vzDir = dirX * sa + dirZ * ca;
-  const shotSpeed = isGrapeShot ? 42 : 38;
+  const shotSpeed = isGrapeShot ? 42 : (isChainShot ? 40 : 38);
 
   const idx = acquireProjectileSlot();
   const b = projectilePool[idx];
@@ -1193,6 +1259,7 @@ function launchCannonShot(ship, fwdX, fwdZ, dirX, dirZ, yOff, dmg, isGrapeShot) 
   b.vy = 6.2 + Math.random() * 1.4;
   b.vz = vzDir * shotSpeed + fwdZ * ship.speed * 0.25;
   b.dmg = dmg;
+  b.isChainShot = isChainShot;
   b.life = 1.6;
 
   const off = idx * 16;
@@ -1209,7 +1276,7 @@ function updatePendingShots(dt) {
     const s = pendingShotPool[i];
     s.delay -= dt;
     if (s.delay <= 0) {
-      launchCannonShot(s.ship, s.fwdX, s.fwdZ, s.dirX, s.dirZ, s.yOff, s.dmg, s.isGrapeShot);
+      launchCannonShot(s.ship, s.fwdX, s.fwdZ, s.dirX, s.dirZ, s.yOff, s.dmg, s.isGrapeShot, s.isChainShot);
       s.ship = null;
       pendingShotCount--;
       if (i < pendingShotCount) {
@@ -1223,7 +1290,7 @@ function updatePendingShots(dt) {
   }
 }
 
-function fireBroadside(ship, side, isGrapeShot = false) {
+function fireBroadside(ship, side, isGrapeShot = false, isChainShot = false) {
   // side: +1 = starboard, -1 = port
   const fwdX = -Math.sin(ship.yaw);
   const fwdZ = -Math.cos(ship.yaw);
@@ -1232,7 +1299,8 @@ function fireBroadside(ship, side, isGrapeShot = false) {
 
   const count = isGrapeShot ? ship.cannons + 2 : ship.cannons;
   const dmgMul = ship.team === 'player' ? (1 + state.upgrades.cannons * 0.12) : 1;
-  const dmg = Math.round((isGrapeShot ? 16 : (ship.team === 'player' ? 18 : 10)) * dmgMul);
+  const baseDmg = isChainShot ? 11 : (isGrapeShot ? 16 : (ship.team === 'player' ? 18 : 10));
+  const dmg = Math.round(baseDmg * dmgMul);
 
   if (ship.team === 'player' || Math.hypot(ship.x - (state.player?.x || 0), ship.z - (state.player?.z || 0)) < 90) {
     sfx.playCannon(isGrapeShot || ship.cannons >= 5);
@@ -1242,7 +1310,7 @@ function fireBroadside(ship, side, isGrapeShot = false) {
     const t = count === 1 ? 0 : (idx / (count - 1)) - 0.5;
     const yOff = t * ship.cannonSpan;
     if (idx === 0) {
-      launchCannonShot(ship, fwdX, fwdZ, dirX, dirZ, yOff, dmg, isGrapeShot);
+      launchCannonShot(ship, fwdX, fwdZ, dirX, dirZ, yOff, dmg, isGrapeShot, isChainShot);
     } else if (pendingShotCount < MAX_PENDING_SHOTS) {
       const slot = pendingShotPool[pendingShotCount++];
       slot.ship = ship;
@@ -1253,6 +1321,7 @@ function fireBroadside(ship, side, isGrapeShot = false) {
       slot.yOff = yOff;
       slot.dmg = dmg;
       slot.isGrapeShot = isGrapeShot;
+      slot.isChainShot = isChainShot;
       slot.delay = idx * 0.055;
     }
   }
@@ -1489,6 +1558,10 @@ function buildIslands() {
   state.islands.forEach((isl) => {
     if (isl.mesh) scene.remove(isl.mesh);
   });
+  state.forts.forEach((f) => {
+    if (f.hpBar) scene.remove(f.hpBar.group);
+  });
+  state.forts = [];
   if (state.harbor) {
     scene.remove(state.harbor.mesh);
     scene.remove(state.harbor.dockZoneMesh);
@@ -1620,28 +1693,29 @@ function buildIslands() {
     }
   }
 
-  // 2. Scenic named Caribbean islands scattered across the open sea
+  // 2. Scenic named Caribbean islands with 3 distinct Blender archetypes + Hostile Pirate Forts!
   const layout = [
-    { name: 'EMERALD CAY',      x: -76, z: -22, scale: 1.65, rot: 1.1 },
-    { name: 'RUM RUNNER REEF',  x:  80, z: -14, scale: 1.50, rot: 3.6 },
-    { name: 'TORTUGA COVE',     x: -18, z: -98, scale: 1.80, rot: 2.7 },
-    { name: 'SMUGGLER SHOALS',  x:  98, z: -112, scale: 1.65, rot: 0.9 },
-    { name: 'REEF OF SKULLS',   x: -135, z: -118, scale: 1.90, rot: 4.3 },
-    { name: 'DEAD MAN ATOLL',   x:  18, z: -195, scale: 1.75, rot: 1.8 },
-    { name: 'PALM BAY',         x: -145, z:  64, scale: 1.60, rot: 5.1 },
-    { name: 'GOLDEN SHOALS',    x:  144, z:  78, scale: 1.70, rot: 2.9 },
-    { name: 'WINDWARD KEY',     x: -95, z: -215, scale: 1.55, rot: 0.2 },
-    { name: 'CORSAIR ROCK',     x:  132, z: -210, scale: 1.65, rot: 3.9 },
+    { name: 'EMERALD CAY',      x: -76, z: -22, scale: 1.65, rot: 1.1, kind: 'tropical' },
+    { name: 'RUM RUNNER REEF',  x:  80, z: -14, scale: 1.50, rot: 3.6, kind: 'tropical' },
+    { name: 'TORTUGA COVE',     x: -18, z: -98, scale: 1.75, rot: 2.7, kind: 'fort' },
+    { name: 'SMUGGLER SHOALS',  x:  98, z: -112, scale: 1.65, rot: 0.9, kind: 'tropical' },
+    { name: 'REEF OF SKULLS',   x: -135, z: -118, scale: 1.85, rot: 4.3, kind: 'fort' },
+    { name: 'DEAD MAN ATOLL',   x:  18, z: -195, scale: 1.75, rot: 1.8, kind: 'volcanic' },
+    { name: 'PALM BAY',         x: -145, z:  64, scale: 1.60, rot: 5.1, kind: 'tropical' },
+    { name: 'GOLDEN SHOALS',    x:  144, z:  78, scale: 1.70, rot: 2.9, kind: 'tropical' },
+    { name: 'WINDWARD KEY',     x: -95, z: -215, scale: 1.55, rot: 0.2, kind: 'tropical' },
+    { name: 'CORSAIR ROCK',     x:  132, z: -210, scale: 1.65, rot: 3.9, kind: 'volcanic' },
   ];
 
   for (let idx = 0; idx < layout.length; idx++) {
     const cfg = layout[idx];
-    const mesh = assets.island.clone(true);
+    const tpl = cfg.kind === 'fort' ? assets.pirateCove : (cfg.kind === 'volcanic' ? assets.volcanicAtoll : assets.island);
+    const mesh = tpl.clone(true);
     mesh.position.set(cfg.x, -0.1, cfg.z);
     mesh.scale.setScalar(cfg.scale);
     mesh.rotation.y = cfg.rot;
     scene.add(mesh);
-    const islRadius = 7.4 * cfg.scale;
+    const islRadius = (cfg.kind === 'fort' ? 7.9 : 7.4) * cfg.scale;
     state.islands.push({
       name: cfg.name,
       mesh,
@@ -1650,6 +1724,22 @@ function buildIslands() {
       radius: islRadius,
       isHarborPart: false,
     });
+    if (cfg.kind === 'fort') {
+      const hpBar = createHealthBar(0xff5238);
+      hpBar.group.position.set(cfg.x, 14.5, cfg.z);
+      scene.add(hpBar.group);
+      state.forts.push({
+        name: cfg.name,
+        x: cfg.x,
+        z: cfg.z,
+        radius: islRadius,
+        hp: 260,
+        maxHp: 260,
+        alive: true,
+        fireCooldown: 2.0,
+        hpBar,
+      });
+    }
     lagoonZones.push({ x: cfg.x, z: cfg.z, radius: islRadius });
     if (shoreFoamItems.length + 2 <= MAX_SHORE_FOAM) {
       const basePhase = (idx * 0.19) % 1;
@@ -2680,6 +2770,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Digit1') triggerSkill('fullsail');
   if (e.code === 'Digit2') triggerSkill('repair');
   if (e.code === 'Digit3') triggerSkill('grapeshot');
+  if (e.code === 'Digit4') triggerSkill('chainshot');
 });
 window.addEventListener('keyup', (e) => {
   input.keys[e.code] = false;
@@ -2787,17 +2878,50 @@ function triggerSkill(name) {
     const heal = Math.round(state.player.maxHp * 0.35);
     state.player.hp = Math.min(state.player.maxHp, state.player.hp + heal);
     spawnParticles(state.player.x, 2.2, state.player.z, 10, 0x58eb85, 2, 5, 0.5, 0.9, 2.5, 0.45, 0.85);
+    spawnDamagePopup(state.player.x, 6.5, state.player.z, `+${heal} HULL`, 'heal');
     showToast(`HULL REPAIRED +${heal}`, 1600);
   } else if (name === 'grapeshot') {
-    fireBroadside(state.player, -1, true);
-    fireBroadside(state.player, 1, true);
+    fireBroadside(state.player, -1, true, false);
+    fireBroadside(state.player, 1, true, false);
     showToast('GRAPE SHOT VOLLEY!', 1500);
+  } else if (name === 'chainshot') {
+    fireBroadside(state.player, -1, false, true);
+    fireBroadside(state.player, 1, false, true);
+    showToast('CHAIN SHOT — SHRED THEIR SAILS!', 1600);
   }
 }
 
 btnFullSail.addEventListener('click', () => triggerSkill('fullsail'));
 btnRepair.addEventListener('click', () => triggerSkill('repair'));
 btnGrapeShot.addEventListener('click', () => triggerSkill('grapeshot'));
+btnChainShot.addEventListener('click', () => triggerSkill('chainshot'));
+
+factionBritishBtn.addEventListener('click', () => {
+  state.faction = 'british';
+  factionBritishBtn.classList.add('active');
+  factionSpanishBtn.classList.remove('active');
+});
+
+factionSpanishBtn.addEventListener('click', () => {
+  state.faction = 'spanish';
+  factionSpanishBtn.classList.add('active');
+  factionBritishBtn.classList.remove('active');
+});
+
+titleStartBtn.addEventListener('click', () => {
+  sfx.unlock();
+  titleOverlayEl.classList.add('hidden');
+  saveCareer();
+  if (state.player) {
+    swapPlayerToClass(state.rankIdx, true);
+    spawnEscortFleet(state.player.x, state.player.z + 10);
+  }
+  state.running = true;
+  showToast(
+    state.faction === 'spanish' ? 'SPANISH ARMADA COMMISSION ACTIVE!' : 'ROYAL NAVY COMMISSION ACTIVE!',
+    2200
+  );
+});
 
 overlayBtnEl.addEventListener('click', () => {
   overlayEl.classList.add('hidden');
@@ -2925,27 +3049,29 @@ function spawnPiratePatrols(waveNum, count) {
       if (farFromPlayer && clearOfIslands) break;
     }
 
-    // Spawn a Dread Pirate Brig Boss on wave 2+ as the first raider!
+    // Spawn a Dread Pirate Galleon on wave 3+ (or Brig Boss on wave 2) as the flagship raider!
+    const isGalleon = i === 0 && (waveNum >= 3 || state.rankIdx >= 2);
     const isBoss = i === 0 && waveNum >= 2;
     const pir = createShip({
       team: 'pirate',
-      modelTemplate: isBoss ? assets.pirateBrig : assets.pirateSloop,
+      modelTemplate: isGalleon ? assets.pirateGalleon : (isBoss ? assets.pirateBrig : assets.pirateSloop),
       x: sx,
       z: sz,
       yaw: Math.random() * Math.PI * 2,
-      maxHp: isBoss ? 185 + waveNum * 25 : 75 + (waveNum - 1) * 18,
-      maxSpeed: isBoss ? 9.2 : 9.6 + Math.min(2.5, waveNum * 0.35),
-      turnRate: isBoss ? 0.92 : 1.05,
-      scale: isBoss ? 1.04 : 0.98,
-      cannons: isBoss ? 5 : 3,
-      broadsideRange: isBoss ? 40 : 34,
-      radius: isBoss ? 5.6 : 4.2,
-      wakeOffset: isBoss ? 6.4 : 4.4,
-      beamOffset: isBoss ? 2.7 : 2.15,
-      cannonSpan: isBoss ? 5.2 : 3.4,
-      cannonY: isBoss ? 1.65 : 1.45,
+      maxHp: isGalleon ? 310 + waveNum * 30 : (isBoss ? 185 + waveNum * 25 : 75 + (waveNum - 1) * 18),
+      maxSpeed: isGalleon ? 8.6 : (isBoss ? 9.2 : 9.6 + Math.min(2.5, waveNum * 0.35)),
+      turnRate: isGalleon ? 0.80 : (isBoss ? 0.92 : 1.05),
+      scale: isGalleon ? 1.0 : (isBoss ? 1.04 : 0.98),
+      cannons: isGalleon ? 7 : (isBoss ? 5 : 3),
+      broadsideRange: isGalleon ? 46 : (isBoss ? 40 : 34),
+      radius: isGalleon ? 7.0 : (isBoss ? 5.6 : 4.2),
+      wakeOffset: isGalleon ? 8.2 : (isBoss ? 6.4 : 4.4),
+      beamOffset: isGalleon ? 3.2 : (isBoss ? 2.7 : 2.15),
+      cannonSpan: isGalleon ? 7.6 : (isBoss ? 5.2 : 3.4),
+      cannonY: isGalleon ? 1.95 : (isBoss ? 1.65 : 1.45),
     });
     pir.isBoss = isBoss;
+    pir.isGalleon = isGalleon;
     if (isBoss) attachBossRing(pir);
     state.pirates.push(pir);
   }
@@ -3028,18 +3154,31 @@ function startWave(waveNum, { reason = 'wave' } = {}) {
 // ============================================================================
 // DAMAGE, SINKING & PROGRESSION
 // ============================================================================
-function damageShip(ship, amount, hitX, hitY, hitZ) {
+function damageShip(ship, amount, hitX, hitY, hitZ, { isRaking = false, isChainShot = false } = {}) {
   if (!ship.alive) return;
-  ship.hp = Math.max(0, ship.hp - amount);
+  const finalAmt = isRaking ? Math.round(amount * 1.5) : amount;
+  ship.hp = Math.max(0, ship.hp - finalAmt);
   ship.hitFlash = 0.16;
+
+  if (isChainShot) {
+    ship.sailSlowTimer = 6.0;
+    spawnDamagePopup(ship.x, 8.2, ship.z, 'SAILS TORN!', 'chain');
+  }
+  spawnDamagePopup(
+    hitX,
+    hitY + 3.8,
+    hitZ,
+    isRaking ? `-${finalAmt} RAKING!` : `-${finalAmt}`,
+    isRaking ? 'crit' : ''
+  );
 
   // Provoking a patrolling pirate immediately draws its aggro
   if (ship.team === 'pirate' && ship.aiState !== 'ENGAGE') {
     ship.aiState = 'ENGAGE';
   }
 
-  spawnParticles(hitX, hitY, hitZ, 5, 0xd8a86a, 3, 7, 0.35, 0.65, -14, 0.3, 0.65);
-  spawnParticles(hitX, hitY, hitZ, 3, 0xffaa3b, 2, 5, 0.18, 0.32, 1, 0.35, 0.6);
+  spawnParticles(hitX, hitY, hitZ, isRaking ? 9 : 5, 0xd8a86a, 3, 7, 0.35, 0.65, -14, 0.3, 0.65);
+  spawnParticles(hitX, hitY, hitZ, isRaking ? 6 : 3, isRaking ? 0xffe066 : 0xffaa3b, 2, 5, 0.18, 0.32, 1, 0.35, 0.6);
   sfx.playHit();
 
   if (ship.hp <= 0) {
@@ -3131,8 +3270,10 @@ function stepShip(ship, dt, desiredTurn, speedMul = 1.0) {
   ship.steerInput = THREE.MathUtils.lerp(ship.steerInput, desiredTurn, Math.min(1, dt * 8));
   ship.yaw = normalizeAngle(ship.yaw - ship.steerInput * ship.turnRate * dt);
 
-  const windFactor = getWindFactor(ship.yaw);
-  const targetSpeed = ship.maxSpeed * windFactor * speedMul;
+  const windFactor = getWindFactor(ship.yaw) * (state.squall.active ? 1.22 : 1.0);
+  if (ship.sailSlowTimer > 0) ship.sailSlowTimer = Math.max(0, ship.sailSlowTimer - dt);
+  const sailSlowMul = ship.sailSlowTimer > 0 ? 0.45 : 1.0;
+  const targetSpeed = ship.maxSpeed * windFactor * speedMul * sailSlowMul;
   ship.speed = THREE.MathUtils.lerp(ship.speed, targetSpeed, Math.min(1, dt * 3.5));
 
   const fwdX = -Math.sin(ship.yaw);
@@ -3191,6 +3332,18 @@ function stepShip(ship, dt, desiredTurn, speedMul = 1.0) {
   if (ship.wakeTimer <= 0 && ship.speed > 4) {
     spawnWake(ship);
     ship.wakeTimer = 0.18;
+  }
+
+  // Visual low-HP battle damage smoke & embers (< 42% Hull)
+  if (ship.alive && ship.hp / ship.maxHp < 0.42) {
+    ship.damageSmokeTimer -= dt;
+    if (ship.damageSmokeTimer <= 0) {
+      spawnParticles(ship.x, 2.8, ship.z, 2, 0x2d3036, 0.8, 2.2, 0.65, 1.15, 2.8, 0.55, 1.05);
+      if (Math.random() < 0.45) {
+        spawnParticles(ship.x, 2.4, ship.z, 1, 0xff7a29, 0.6, 1.8, 0.3, 0.55, 3.2, 0.25, 0.45);
+      }
+      ship.damageSmokeTimer = 0.26;
+    }
   }
 
   // Reload timers
@@ -3290,9 +3443,15 @@ function updatePlayer(dt) {
     return;
   }
 
-  // Check broadside arcs & auto-fire when pirates enter!
+  // Check broadside arcs & auto-fire when pirates or hostile pirate forts enter!
   let portHasTarget = false;
   let starboardHasTarget = false;
+
+  for (const fort of state.forts) {
+    if (!fort.alive) continue;
+    if (isTargetInBroadside(p, fort, -1)) portHasTarget = true;
+    if (isTargetInBroadside(p, fort, 1)) starboardHasTarget = true;
+  }
 
   for (const enemy of state.pirates) {
     if (!enemy.alive) continue;
@@ -3530,9 +3689,45 @@ function updateProjectiles(dt) {
       const dz = b.z - ship.z;
       const hitR = ship.radius + 0.6;
       if (dx * dx + dz * dz < hitR * hitR && b.y < 5.2 && b.y > -0.5) {
-        damageShip(ship, b.dmg, b.x, b.y, b.z);
+        // Check for "Crossing the T" / Raking Fire (hitting bow or stern along ship's length axis!)
+        const shotHoriz = Math.hypot(b.vx, b.vz) || 1;
+        const sfxDir = -Math.sin(ship.yaw);
+        const sfzDir = -Math.cos(ship.yaw);
+        const align = Math.abs((b.vx / shotHoriz) * sfxDir + (b.vz / shotHoriz) * sfzDir);
+        const isRaking = align > 0.80 && b.team !== 'pirate';
+        damageShip(ship, b.dmg, b.x, b.y, b.z, { isRaking, isChainShot: Boolean(b.isChainShot) });
         remove = true;
         break;
+      }
+    }
+
+    // Check Hostile Pirate Fort hits from player/ally cannonballs!
+    if (!remove && b.team !== 'pirate') {
+      for (let f = 0; f < state.forts.length; f++) {
+        const fort = state.forts[f];
+        if (!fort.alive) continue;
+        const fdx = b.x - fort.x;
+        const fdz = b.z - fort.z;
+        if (fdx * fdx + fdz * fdz < (fort.radius * 0.72) ** 2 && b.y < 9.5) {
+          fort.hp = Math.max(0, fort.hp - b.dmg);
+          spawnParticles(b.x, b.y, b.z, 6, 0x8a8275, 2, 6, 0.4, 0.75, -12, 0.4, 0.8);
+          spawnDamagePopup(b.x, b.y + 4, b.z, `-${b.dmg}`);
+          sfx.playHit();
+          if (fort.hp <= 0) {
+            fort.alive = false;
+            fort.hpBar.group.visible = false;
+            sfx.playSink();
+            sfx.playFanfare();
+            spawnParticles(fort.x, 5.5, fort.z, 22, 0xff7b29, 4, 11, 0.7, 1.4, 2, 0.9, 1.9);
+            spawnSalvageCrate(fort.x, fort.z + fort.radius + 5);
+            state.gold += 350;
+            state.xp += 50;
+            saveCareer();
+            showToast(`💥 ${fort.name} PIRATE FORT DESTROYED! +350 GOLD & +50 XP!`, 3400);
+          }
+          remove = true;
+          break;
+        }
       }
     }
 
@@ -3636,11 +3831,12 @@ function updateParticlesAndWakes(dt) {
 // ============================================================================
 // HUD & CAMERA UPDATE
 // ============================================================================
-const SKILL_KEYS = ['fullsail', 'repair', 'grapeshot'];
+const SKILL_KEYS = ['fullsail', 'repair', 'grapeshot', 'chainshot'];
 const SKILL_HUD_ITEMS = [
   ['fullsail', btnFullSail, cdFullSail],
   ['repair', btnRepair, cdRepair],
   ['grapeshot', btnGrapeShot, cdGrapeShot],
+  ['chainshot', btnChainShot, cdChainShot],
 ];
 
 const hudCache = {
@@ -3663,6 +3859,7 @@ const hudCache = {
   windTier: 99,
   windAngle: NaN,
   skills: [
+    { disabled: null, heightPct: -1, cdText: null },
     { disabled: null, heightPct: -1, cdText: null },
     { disabled: null, heightPct: -1, cdText: null },
     { disabled: null, heightPct: -1, cdText: null },
@@ -4496,6 +4693,69 @@ function drawRadar() {
   radarCtx.restore();
 }
 
+function updatePirateForts(dt) {
+  const p = state.player;
+  for (let i = 0; i < state.forts.length; i++) {
+    const f = state.forts[i];
+    if (!f.alive) continue;
+    f.hpBar.group.quaternion.copy(camera.quaternion);
+    f.hpBar.fill.scale.x = Math.max(0.001, f.hp / f.maxHp);
+    f.fireCooldown = Math.max(0, f.fireCooldown - dt);
+
+    if (p && p.alive && !state.docked) {
+      const dx = p.x - f.x;
+      const dz = p.z - f.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 58 && f.fireCooldown <= 0) {
+        f.fireCooldown = 3.1;
+        const nx = dx / dist;
+        const nz = dz / dist;
+        const idx = acquireProjectileSlot();
+        const b = projectilePool[idx];
+        b.team = 'pirate';
+        b.x = f.x + nx * 6;
+        b.y = 6.2;
+        b.z = f.z + nz * 6;
+        b.vx = nx * 36;
+        b.vy = 5.0;
+        b.vz = nz * 36;
+        b.dmg = 14;
+        b.isChainShot = false;
+        b.life = 1.9;
+        spawnParticles(b.x, b.y, b.z, 4, 0xffc864, 2, 5, 0.3, 0.6, 1.5, 0.6, 1.2);
+        sfx.playCannon(true);
+      }
+    }
+  }
+}
+
+const skyCalm = new THREE.Color(0x3ba2bd);
+const skySquall = new THREE.Color(0x1f495e);
+const fogCalm = new THREE.Color(0x4eb3cc);
+const fogSquall = new THREE.Color(0x28566b);
+const _tmpSky = new THREE.Color();
+
+function updateWeather(dt) {
+  const sq = state.squall;
+  sq.timer -= dt;
+  if (sq.timer <= 0) {
+    sq.active = !sq.active;
+    sq.timer = sq.active ? 22 : 68;
+    rainOverlayEl.classList.toggle('hidden', !sq.active);
+    if (sq.active && state.running) {
+      showToast('🌩 TROPICAL SQUALL! HIGH WINDS & CHOPPY SEAS', 2600);
+    } else if (!sq.active && state.running) {
+      showToast('☀ SKIES CLEARING OVER THE CARIBBEAN', 2000);
+    }
+  }
+  const targetI = sq.active ? 1 : 0;
+  sq.intensity = THREE.MathUtils.lerp(sq.intensity, targetI, Math.min(1, dt * 0.8));
+  _tmpSky.copy(skyCalm).lerp(skySquall, sq.intensity);
+  scene.background.copy(_tmpSky);
+  scene.fog.color.copy(fogCalm).lerp(fogSquall, sq.intensity);
+  sunLight.intensity = THREE.MathUtils.lerp(1.85, 1.05, sq.intensity);
+}
+
 function animate(ts) {
   requestAnimationFrame(animate);
   if (resetClockOnNextFrame) {
@@ -4532,12 +4792,14 @@ function animate(ts) {
   }
 
   updateOcean(state.time);
+  updateWeather(dt);
 
   if (state.running && !state.shopOpen) {
     updatePlayer(dt);
     updateEscorts(dt);
     updateMerchant(dt);
     updatePirates(dt);
+    updatePirateForts(dt);
     updateHarborDock(dt);
     updateShoreFoam(state.time);
     updateSalvageCrates(dt);
@@ -4566,15 +4828,18 @@ async function init() {
   showToast('LOADING 3D FLEET...', 5000);
   try {
     const base = import.meta.env.BASE_URL;
-    const [navalSloop, navalBrig, navalFrigate, shipOfTheLine, pirateSloop, pirateBrig, merchantShip, island, portRoyal] = await Promise.all([
+    const [navalSloop, navalBrig, navalFrigate, shipOfTheLine, pirateSloop, pirateBrig, pirateGalleon, merchantShip, island, pirateCove, volcanicAtoll, portRoyal] = await Promise.all([
       loadGLB(`${base}models/naval_sloop.glb`),
       loadGLB(`${base}models/naval_brig.glb`),
       loadGLB(`${base}models/naval_frigate.glb`),
       loadGLB(`${base}models/ship_of_the_line.glb`),
       loadGLB(`${base}models/pirate_sloop.glb`),
       loadGLB(`${base}models/pirate_brig.glb`),
+      loadGLB(`${base}models/pirate_galleon.glb`),
       loadGLB(`${base}models/merchant_ship.glb`, 'ship'),
       loadGLB(`${base}models/tropical_island.glb`, 'island'),
+      loadGLB(`${base}models/pirate_cove_island.glb`, 'island'),
+      loadGLB(`${base}models/volcanic_atoll.glb`, 'island'),
       loadGLB(`${base}models/port_royal_harbor.glb`, 'harbor'),
     ]);
     assets.navalSloop = navalSloop;
@@ -4583,13 +4848,19 @@ async function init() {
     assets.shipOfTheLine = shipOfTheLine;
     assets.pirateSloop = pirateSloop;
     assets.pirateBrig = pirateBrig;
+    assets.pirateGalleon = pirateGalleon;
     assets.merchantShip = merchantShip;
     assets.island = island;
+    assets.pirateCove = pirateCove;
+    assets.volcanicAtoll = volcanicAtoll;
     assets.portRoyal = portRoyal;
 
     loadCareer();
+    factionBritishBtn.classList.toggle('active', state.faction !== 'spanish');
+    factionSpanishBtn.classList.toggle('active', state.faction === 'spanish');
     buildIslands();
     startWave(state.wave, { reason: 'init' });
+    state.running = false; // Wait cleanly on the Title & Faction Select screen until player clicks SET SAIL!
     if (document.hidden) {
       pauseGame('hidden');
     }

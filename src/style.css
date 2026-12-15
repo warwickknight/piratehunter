@@ -1677,3 +1677,144 @@ html, body {
     gap: 4px;
   }
 }
+
+/* ================= FLOATING DAMAGE POPUPS & SQUALL RAIN ================= */
+.damage-popups {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 14;
+}
+
+.dmg-pop {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+  color: #fff8e2;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85);
+  white-space: nowrap;
+  animation: dmgFloat 0.95s ease-out forwards;
+}
+
+.dmg-pop.crit {
+  font-size: 15px;
+  color: #ffd84d;
+  text-shadow: 0 0 10px rgba(255, 174, 0, 0.8), 0 2px 6px rgba(0, 0, 0, 0.9);
+}
+
+.dmg-pop.chain {
+  color: #8ee8ff;
+}
+
+.dmg-pop.heal {
+  color: #6ef08f;
+}
+
+@keyframes dmgFloat {
+  0% { opacity: 1; transform: translate(-50%, -40%) scale(0.85); }
+  20% { opacity: 1; transform: translate(-50%, -75%) scale(1.12); }
+  100% { opacity: 0; transform: translate(-50%, -180%) scale(0.95); }
+}
+
+.rain-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 8;
+  opacity: 0.45;
+  background-image: repeating-linear-gradient(
+    -74deg,
+    rgba(210, 238, 255, 0) 0px,
+    rgba(210, 238, 255, 0) 14px,
+    rgba(210, 238, 255, 0.42) 15px,
+    rgba(210, 238, 255, 0) 16px
+  );
+  background-size: 120px 120px;
+  animation: rainFall 0.35s linear infinite;
+}
+
+.rain-overlay.hidden {
+  display: none;
+}
+
+@keyframes rainFall {
+  from { background-position: 0 0; }
+  to { background-position: -32px 120px; }
+}
+
+/* ================= TITLE & FACTION SELECT ================= */
+.title-card {
+  max-width: 340px;
+}
+
+.title-logo {
+  font-size: 26px !important;
+  letter-spacing: 1.2px !important;
+  color: #fff3cc;
+  margin-bottom: 6px !important;
+}
+
+.title-sub {
+  font-size: 12px !important;
+  color: #bdd9ea !important;
+  margin-bottom: 14px !important;
+}
+
+.faction-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.faction-btn {
+  background: rgba(13, 30, 44, 0.88);
+  border: 2px solid rgba(173, 212, 232, 0.25);
+  border-radius: 12px;
+  padding: 10px 8px;
+  color: #eef6fa;
+  cursor: pointer;
+  text-align: center;
+  font-family: inherit;
+  transition: border-color 0.15s, transform 0.1s, background 0.15s;
+}
+
+.faction-btn.active {
+  border-color: #f3c862;
+  background: rgba(243, 200, 98, 0.18);
+}
+
+.faction-btn:active {
+  transform: scale(0.97);
+}
+
+.faction-swatch {
+  width: 34px;
+  height: 16px;
+  border-radius: 4px;
+  margin: 0 auto 6px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+
+.british-swatch {
+  background: linear-gradient(90deg, #e8dfc6 50%, #a81c18 50%);
+}
+
+.spanish-swatch {
+  background: linear-gradient(180deg, #b81d18 0%, #b81d18 30%, #f0bd38 30%, #f0bd38 70%, #b81d18 70%, #b81d18 100%);
+}
+
+.faction-name {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+}
+
+.faction-desc {
+  font-size: 9px;
+  color: #a5c7da;
+  margin-top: 2px;
+}
