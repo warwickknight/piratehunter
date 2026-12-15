@@ -1816,6 +1816,8 @@ function buildIslands() {
   });
   state.forts.forEach((f) => {
     if (f.hpBar) scene.remove(f.hpBar.group);
+    if (f.captureRing) scene.remove(f.captureRing);
+    if (f.friendlyFlag) scene.remove(f.friendlyFlag);
   });
   state.forts = [];
   if (state.harbor) {
@@ -2006,16 +2008,46 @@ function buildIslands() {
       const hpBar = createHealthBar(0xff5238);
       hpBar.group.position.set(cfg.x, 14.5, cfg.z);
       scene.add(hpBar.group);
+
+      // Pulsing golden garrison ring (appears once the Pirate Fort is silenced!)
+      const capRingMat = new THREE.MeshBasicMaterial({
+        color: 0xffd84d,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const captureRing = new THREE.Mesh(
+        new THREE.RingGeometry(islRadius + 4.5, islRadius + 6.2, 24),
+        capRingMat
+      );
+      captureRing.rotation.x = -Math.PI / 2;
+      captureRing.position.set(cfg.x, 0.34, cfg.z);
+      captureRing.visible = false;
+      scene.add(captureRing);
+
+      // Friendly faction ensign ready to be hoisted once garrisoned!
+      const friendlyFlag = createWavyEnsignMesh(3.4, 2.1, state.faction);
+      // Positioned at the top of the Pirate Cove fort's flagstaff
+      friendlyFlag.position.set(cfg.x, 10.1 * cfg.scale, cfg.z);
+      friendlyFlag.rotation.y = cfg.rot + Math.PI * 0.5;
+      friendlyFlag.visible = false;
+      scene.add(friendlyFlag);
+
       state.forts.push({
         name: cfg.name,
+        mesh,
         x: cfg.x,
         z: cfg.z,
         radius: islRadius,
         hp: 260,
         maxHp: 260,
         alive: true,
+        status: 'hostile', // 'hostile' | 'capturable' | 'friendly'
         fireCooldown: 2.0,
         hpBar,
+        captureRing,
+        friendlyFlag,
       });
     }
     if (cfg.shipwreck && assets.pirateSloop) {
@@ -2464,12 +2496,16 @@ function spawnReconPatrolMission(count) {
 }
 
 function ensureHostileFortStanding() {
-  if (state.forts.some((f) => f.alive)) return;
+  if (state.forts.some((f) => f.status === 'hostile')) return;
   if (state.forts.length > 0) {
     const f = state.forts[0];
+    f.status = 'hostile';
     f.alive = true;
     f.hp = f.maxHp;
     f.hpBar.group.visible = true;
+    f.hpBar.fill.material = getHpBarFillMat(0xff5238);
+    if (f.captureRing) f.captureRing.visible = false;
+    if (f.friendlyFlag) f.friendlyFlag.visible = false;
   }
 }
 
@@ -3415,6 +3451,12 @@ titleStartBtn.addEventListener('click', () => {
     state.harbor.fortFlag.material.map = getFactionFlagTexture(state.faction);
     state.harbor.fortFlag.material.needsUpdate = true;
   }
+  state.forts.forEach((f) => {
+    if (f.friendlyFlag) {
+      f.friendlyFlag.material.map = getFactionFlagTexture(state.faction);
+      f.friendlyFlag.material.needsUpdate = true;
+    }
+  });
   state.running = true;
   updateMusicState(0);
   showToast(
@@ -4226,7 +4268,7 @@ function updateProjectiles(dt) {
     if (!remove && b.team !== 'pirate') {
       for (let f = 0; f < state.forts.length; f++) {
         const fort = state.forts[f];
-        if (!fort.alive) continue;
+        if (!fort.alive || fort.status !== 'hostile') continue;
         const fdx = b.x - fort.x;
         const fdz = b.z - fort.z;
         if (fdx * fdx + fdz * fdz < (fort.radius * 0.72) ** 2 && b.y < 9.5) {
@@ -4237,7 +4279,9 @@ function updateProjectiles(dt) {
           markCombatActivity(6.5);
           if (fort.hp <= 0) {
             fort.alive = false;
+            fort.status = 'capturable';
             fort.hpBar.group.visible = false;
+            if (fort.captureRing) fort.captureRing.visible = true;
             sfx.playSink();
             sfx.playFanfare();
             spawnParticles(fort.x, 5.5, fort.z, 22, 0xff7b29, 4, 11, 0.7, 1.4, 2, 0.9, 1.9);
@@ -4248,9 +4292,9 @@ function updateProjectiles(dt) {
             saveCareer();
             showToast(
               fortRes?.completedNow
-                ? `💥 ${fort.name} DESTROYED! FORT CONTRACT READY AT PORT ROYAL!`
-                : `💥 ${fort.name} PIRATE FORT DESTROYED! +350 GOLD & +45 XP!`,
-              3400
+                ? `💥 ${fort.name} SILENCED! SAIL CLOSE TO GARRISON CREW!`
+                : `💥 ${fort.name} SILENCED! +350 GOLD • SAIL CLOSE TO GARRISON CREW!`,
+              3600
             );
           }
           remove = true;
@@ -5112,6 +5156,24 @@ function drawRadar() {
     regionLabelEl.textContent = nearestRegion;
   }
 
+  // Forts on radar: RED = Hostile Pirate Fort, GOLD = Ready to Garrison, GREEN = Friendly Garrisoned Outpost!
+  for (const fort of state.forts) {
+    const dx = fort.x - p.x;
+    const dz = fort.z - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d > radarRange) continue;
+    const rx = cx + dx * scale;
+    const ry = cy + dz * scale;
+    radarCtx.fillStyle =
+      fort.status === 'friendly'
+        ? '#34d96e'
+        : (fort.status === 'capturable' ? '#ffd84d' : '#ff3b30');
+    radarCtx.strokeStyle = fort.status === 'friendly' ? '#ffffff' : '#1b1111';
+    radarCtx.lineWidth = 1.4;
+    radarCtx.fillRect(rx - 4, ry - 4, 8, 8);
+    radarCtx.strokeRect(rx - 4, ry - 4, 8, 8);
+  }
+
   // Salvage crates (gold diamonds)
   for (const c of state.crates) {
     const dx = c.x - p.x;
@@ -5263,34 +5325,122 @@ function updatePirateForts(dt) {
   const p = state.player;
   for (let i = 0; i < state.forts.length; i++) {
     const f = state.forts[i];
-    if (!f.alive) continue;
-    f.hpBar.group.quaternion.copy(camera.quaternion);
-    f.hpBar.fill.scale.x = Math.max(0.001, f.hp / f.maxHp);
     f.fireCooldown = Math.max(0, f.fireCooldown - dt);
 
-    if (p && p.alive && !state.docked) {
-      const dx = p.x - f.x;
-      const dz = p.z - f.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist < 58 && f.fireCooldown <= 0) {
-        f.fireCooldown = 3.1;
-        const nx = dx / dist;
-        const nz = dz / dist;
-        const idx = acquireProjectileSlot();
-        const b = projectilePool[idx];
-        b.team = 'pirate';
-        b.x = f.x + nx * 6;
-        b.y = 6.2;
-        b.z = f.z + nz * 6;
-        b.vx = nx * 36;
-        b.vy = 5.0;
-        b.vz = nz * 36;
-        b.dmg = 14;
-        b.isChainShot = false;
-        b.life = 1.9;
-        spawnParticles(b.x, b.y, b.z, 4, 0xffc864, 2, 5, 0.3, 0.6, 1.5, 0.6, 1.2);
-        sfx.playCannon(true);
-        markCombatActivity(6.5);
+    // 1. Defeated Pirate Fort waiting for crew garrison!
+    if (f.status === 'capturable') {
+      if (f.captureRing) {
+        const pulse = 1.0 + Math.sin(state.time * 4.2 + i) * 0.06;
+        f.captureRing.scale.set(pulse, pulse, 1);
+      }
+      if (p && p.alive && !state.docked) {
+        const dist = Math.hypot(p.x - f.x, p.z - f.z);
+        if (dist < f.radius + p.radius + 9.5) {
+          // Garrison crew dropped off -> Fort flips to Friendly!
+          f.status = 'friendly';
+          f.hp = f.maxHp;
+          if (f.captureRing) f.captureRing.visible = false;
+          // Hide black pirate flag on the cove mesh & hoist our faction ensign!
+          if (f.mesh) {
+            f.mesh.traverse((child) => {
+              if (!child.isMesh) return;
+              const mats = Array.isArray(child.material) ? child.material : [child.material];
+              if (mats.some((m) => m && m.name && (m.name.includes('Black_Flag') || m.name.includes('Skull_White')))) {
+                child.visible = false;
+              }
+            });
+          }
+          if (f.friendlyFlag) {
+            f.friendlyFlag.material.map = getFactionFlagTexture(state.faction);
+            f.friendlyFlag.material.needsUpdate = true;
+            f.friendlyFlag.visible = true;
+          }
+          f.hpBar.fill.material = getHpBarFillMat(0x34d96e);
+          f.hpBar.group.visible = true;
+
+          // Reward + partial hull repair from the new friendly garrison
+          state.gold += 150;
+          state.xp += 35;
+          p.hp = Math.min(p.maxHp, p.hp + Math.round(p.maxHp * 0.25));
+          saveCareer();
+          sfx.playFanfare();
+          spawnParticles(f.x, 8.5, f.z, 18, 0x58eb85, 3, 8, 0.55, 1.1, 2.5, 0.5, 1.0);
+          spawnDamagePopup(f.x, 11.5, f.z, 'GARRISONED!', 'heal');
+          showToast(`🏰 ${f.name} CAPTURED! FRIENDLY GARRISON DEFENDING THE SEAS! (+150 🪙)`, 3600);
+        }
+      }
+      continue;
+    }
+
+    // Billboard HP bar
+    f.hpBar.group.quaternion.copy(camera.quaternion);
+    f.hpBar.fill.scale.x = Math.max(0.001, f.hp / f.maxHp);
+
+    // 2. Hostile Pirate Fort: fires at player when close
+    if (f.status === 'hostile' && f.alive) {
+      if (p && p.alive && !state.docked) {
+        const dx = p.x - f.x;
+        const dz = p.z - f.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 58 && f.fireCooldown <= 0) {
+          f.fireCooldown = 3.1;
+          const nx = dx / dist;
+          const nz = dz / dist;
+          const idx = acquireProjectileSlot();
+          const b = projectilePool[idx];
+          b.team = 'pirate';
+          b.x = f.x + nx * 6;
+          b.y = 6.2;
+          b.z = f.z + nz * 6;
+          b.vx = nx * 36;
+          b.vy = 5.0;
+          b.vz = nz * 36;
+          b.dmg = 14;
+          b.isChainShot = false;
+          b.life = 1.9;
+          spawnParticles(b.x, b.y, b.z, 4, 0xffc864, 2, 5, 0.3, 0.6, 1.5, 0.6, 1.2);
+          sfx.playCannon(true);
+          markCombatActivity(6.5);
+        }
+      }
+    }
+
+    // 3. Friendly Garrisoned Fort: flutters faction flag & fires at nearby Pirates!
+    if (f.status === 'friendly') {
+      if (f.friendlyFlag) {
+        f.friendlyFlag.rotation.y += Math.sin(state.time * 4.5 + i) * 0.006;
+      }
+      if (f.fireCooldown <= 0) {
+        let bestPir = null;
+        let bestDist = 74;
+        for (let k = 0; k < state.pirates.length; k++) {
+          const pir = state.pirates[k];
+          if (!pir.alive) continue;
+          const d = Math.hypot(pir.x - f.x, pir.z - f.z);
+          if (d < bestDist) {
+            bestDist = d;
+            bestPir = pir;
+          }
+        }
+        if (bestPir) {
+          f.fireCooldown = 2.4;
+          const nx = (bestPir.x - f.x) / bestDist;
+          const nz = (bestPir.z - f.z) / bestDist;
+          const idx = acquireProjectileSlot();
+          const b = projectilePool[idx];
+          b.team = 'ally';
+          b.x = f.x + nx * 6;
+          b.y = 6.2;
+          b.z = f.z + nz * 6;
+          b.vx = nx * 39;
+          b.vy = 5.2;
+          b.vz = nz * 39;
+          b.dmg = 22;
+          b.isChainShot = false;
+          b.life = 2.0;
+          spawnParticles(b.x, b.y, b.z, 4, 0xffe28a, 2, 5, 0.3, 0.6, 1.5, 0.6, 1.2);
+          if (p && Math.hypot(p.x - f.x, p.z - f.z) < 110) sfx.playCannon(true);
+        }
       }
     }
   }
