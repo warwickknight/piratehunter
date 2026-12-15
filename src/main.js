@@ -196,19 +196,24 @@ resize();
 // FACETED LOW-POLY TURQUOISE OCEAN (OPEN CARIBBEAN SEA)
 // ============================================================================
 const OCEAN_SIZE = 960;
-const OCEAN_SEGS = 76;
+const OCEAN_SEGS = 152;
+const OCEAN_CELL_SIZE = OCEAN_SIZE / OCEAN_SEGS;
+const OCEAN_HALF = OCEAN_SIZE * 0.5;
 const rawOceanGeo = new THREE.PlaneGeometry(OCEAN_SIZE, OCEAN_SIZE, OCEAN_SEGS, OCEAN_SEGS);
 rawOceanGeo.rotateX(-Math.PI / 2);
 
-// Add subtle random X/Z jitter so triangles look organic & hand-crafted like the mockup
+// Apply organic X/Z jitter (~30% of cell width) to interior vertices so grid seams disappear
 const rawPos = rawOceanGeo.attributes.position;
+const jitterSpan = OCEAN_CELL_SIZE * 0.62; // +/- 31% of a single cell
 const oceanJitter = new Map();
 for (let i = 0; i < rawPos.count; i++) {
   const x = rawPos.getX(i);
   const z = rawPos.getZ(i);
+  // Keep outer boundary vertices aligned
+  if (Math.abs(x) >= OCEAN_HALF - 0.5 || Math.abs(z) >= OCEAN_HALF - 0.5) continue;
   const key = `${Math.round(x * 10)},${Math.round(z * 10)}`;
   if (!oceanJitter.has(key)) {
-    oceanJitter.set(key, [(Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 2.2]);
+    oceanJitter.set(key, [(Math.random() - 0.5) * jitterSpan, (Math.random() - 0.5) * jitterSpan]);
   }
   const [jx, jz] = oceanJitter.get(key);
   rawPos.setX(i, x + jx);
@@ -243,7 +248,7 @@ function bakeOceanDepthColors(lagoonZones = []) {
 
     const t1 = hashTri(triIdx, 1.0);
     const t2 = hashTri(triIdx, 2.0);
-    tmpCol.copy(t1 < 0.5 ? cDeep : cMid).lerp(cBright, t2 * 0.62);
+    tmpCol.copy(t1 < 0.5 ? cDeep : cMid).lerp(cBright, t2 * 0.45);
 
     // Gently deepen outer open-sea horizons for richer Caribbean depth grading
     const openSeaT = THREE.MathUtils.smoothstep(Math.hypot(cx, cz), 150, 380);
@@ -293,8 +298,8 @@ const oceanUniforms = {
 const oceanMat = new THREE.MeshStandardMaterial({
   vertexColors: true,
   flatShading: true,
-  roughness: 0.48,
-  metalness: 0.08,
+  roughness: 0.72,
+  metalness: 0.04,
 });
 oceanMat.onBeforeCompile = (shader) => {
   shader.uniforms.uTime = oceanUniforms.uTime;
@@ -308,7 +313,7 @@ varying float vWaveH;`
     .replace(
       '#include <begin_vertex>',
       `#include <begin_vertex>
-float waveH = sin(position.x * 0.085 + uTime * 1.45) * 0.34 + cos(position.z * 0.095 + uTime * 1.15) * 0.28 + sin((position.x + position.z) * 0.055 - uTime * 0.9) * 0.2;
+float waveH = sin(position.x * 0.085 + uTime * 1.45) * 0.24 + cos(position.z * 0.095 + uTime * 1.15) * 0.20 + sin((position.x + position.z) * 0.055 - uTime * 0.9) * 0.14;
 transformed.y += waveH;
 vWaveH = waveH;`
     );
@@ -321,13 +326,13 @@ varying float vWaveH;`
     .replace(
       '#include <color_fragment>',
       `#include <color_fragment>
-float waveCrest = smoothstep(0.28, 0.78, vWaveH);
-float waveTrough = 1.0 - smoothstep(-0.68, 0.08, vWaveH);
-diffuseColor.rgb *= mix(1.0, 0.89, waveTrough);
-diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.96, 0.99), waveCrest * 0.22);`
+float waveCrest = smoothstep(0.20, 0.56, vWaveH);
+float waveTrough = 1.0 - smoothstep(-0.50, 0.06, vWaveH);
+diffuseColor.rgb *= mix(1.0, 0.93, waveTrough);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.96, 0.99), waveCrest * 0.13);`
     );
 };
-oceanMat.customProgramCacheKey = () => 'pirate-hunter-ocean-waves-v2';
+oceanMat.customProgramCacheKey = () => 'pirate-hunter-ocean-waves-v3';
 
 const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
 oceanMesh.receiveShadow = true;
@@ -335,9 +340,9 @@ scene.add(oceanMesh);
 
 function getWaveHeight(x, z, time) {
   return (
-    Math.sin(x * 0.085 + time * 1.45) * 0.34 +
-    Math.cos(z * 0.095 + time * 1.15) * 0.28 +
-    Math.sin((x + z) * 0.055 - time * 0.9) * 0.2
+    Math.sin(x * 0.085 + time * 1.45) * 0.24 +
+    Math.cos(z * 0.095 + time * 1.15) * 0.20 +
+    Math.sin((x + z) * 0.055 - time * 0.9) * 0.14
   );
 }
 
