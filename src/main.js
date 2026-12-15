@@ -373,8 +373,8 @@ const SHIP_CLASSES = [
     turnRate: 1.42,
     cannons: 3,
     escorts: 0,
-    promoXp: 100,
-    promoGold: 250,
+    promoXp: 240,
+    promoGold: 500,
     broadsideRange: 34,
     camHeight: 58,
     camDist: 46,
@@ -393,8 +393,8 @@ const SHIP_CLASSES = [
     turnRate: 1.26,
     cannons: 5,
     escorts: 1,
-    promoXp: 160,
-    promoGold: 550,
+    promoXp: 450,
+    promoGold: 1100,
     broadsideRange: 40,
     camHeight: 67,
     camDist: 53,
@@ -413,8 +413,8 @@ const SHIP_CLASSES = [
     turnRate: 1.12,
     cannons: 7,
     escorts: 2,
-    promoXp: 240,
-    promoGold: 1000,
+    promoXp: 750,
+    promoGold: 2000,
     broadsideRange: 46,
     camHeight: 78,
     camDist: 61,
@@ -480,6 +480,8 @@ const state = {
   pirates: [],
   islands: [],
   forts: [],
+  rescueRafts: [],
+  reconBuoys: [],
   harbor: null,
   crates: [],
   skills: {
@@ -2373,6 +2375,171 @@ function ensureActiveContractEntities({ launchConvoyIfDocked = false } = {}) {
   }
 }
 
+function clearMissionObjects() {
+  state.rescueRafts.forEach((r) => scene.remove(r.group));
+  state.reconBuoys.forEach((b) => scene.remove(b.group));
+  state.rescueRafts = [];
+  state.reconBuoys = [];
+}
+
+function findOpenWaterPoint(minDist = 125, maxDist = 290, angleHint = null) {
+  const px0 = state.player ? state.player.x : 0;
+  const pz0 = state.player ? state.player.z : 26;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const ang = angleHint !== null
+      ? angleHint + (Math.random() - 0.5) * 0.65
+      : Math.random() * Math.PI * 2;
+    const dist = minDist + Math.random() * (maxDist - minDist);
+    const x = THREE.MathUtils.clamp(px0 + Math.sin(ang) * dist, -ARENA_RADIUS + 45, ARENA_RADIUS - 45);
+    const z = THREE.MathUtils.clamp(pz0 - Math.cos(ang) * dist, -ARENA_RADIUS + 45, ARENA_RADIUS - 45);
+    const clearOfIslands = state.islands.every((isl) => Math.hypot(x - isl.x, z - isl.z) > isl.radius + 15);
+    const clearOfHarbor = !state.harbor || Math.hypot(x - state.harbor.dockX, z - state.harbor.dockZ) > 55;
+    if (clearOfIslands && clearOfHarbor) return { x, z };
+  }
+  return { x: (Math.random() - 0.5) * 200, z: -150 - Math.random() * 80 };
+}
+
+const raftWoodGeo = new THREE.BoxGeometry(2.6, 0.35, 1.8);
+const raftWoodMat = new THREE.MeshStandardMaterial({ color: 0x7a4a21, flatShading: true, roughness: 0.85 });
+const sailorBodyGeo = new THREE.CylinderGeometry(0.24, 0.28, 0.85, 6);
+const sailorCoatMat = new THREE.MeshStandardMaterial({ color: 0x1d3f7a, flatShading: true, roughness: 0.8 });
+const flareMat = new THREE.MeshBasicMaterial({ color: 0xff7722 });
+const reconRingGeo = new THREE.RingGeometry(5.6, 6.8, 24);
+reconRingGeo.rotateX(-Math.PI / 2);
+
+function spawnCrewRescueMission(count) {
+  clearMissionObjects();
+  for (let i = 0; i < count; i++) {
+    const pt = findOpenWaterPoint(130, 290, ((i / count) * Math.PI * 1.5) - Math.PI * 0.75);
+    const grp = new THREE.Group();
+    const raft = new THREE.Mesh(raftWoodGeo, raftWoodMat);
+    const s1 = new THREE.Mesh(sailorBodyGeo, sailorCoatMat);
+    s1.position.set(-0.45, 0.55, 0.1);
+    const s2 = new THREE.Mesh(sailorBodyGeo, sailorCoatMat);
+    s2.position.set(0.45, 0.55, -0.15);
+    const flare = new THREE.Mesh(lanternCoreGeo, flareMat);
+    flare.scale.setScalar(0.95);
+    flare.position.set(0, 1.35, 0);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x58eb85,
+      transparent: true,
+      opacity: 0.55,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(reconRingGeo, ringMat);
+    ring.scale.setScalar(0.75);
+    ring.position.y = 0.25;
+    grp.add(raft, s1, s2, flare, ring);
+    grp.position.set(pt.x, 0.25, pt.z);
+    scene.add(grp);
+    state.rescueRafts.push({ group: grp, x: pt.x, z: pt.z, phase: i * 1.7, flareTimer: 0 });
+  }
+}
+
+function spawnReconPatrolMission(count) {
+  clearMissionObjects();
+  for (let i = 0; i < count; i++) {
+    const pt = findOpenWaterPoint(135, 310, ((i / count) * Math.PI * 1.6) - Math.PI * 0.8);
+    const grp = new THREE.Group();
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x62e5ff,
+      transparent: true,
+      opacity: 0.62,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(reconRingGeo, ringMat);
+    ring.position.y = 0.3;
+    const beacon = new THREE.Mesh(lanternCoreGeo, new THREE.MeshBasicMaterial({ color: 0xffe478 }));
+    beacon.scale.setScalar(1.1);
+    beacon.position.y = 2.4;
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 2.5, 6), raftWoodMat);
+    mast.position.y = 1.1;
+    grp.add(ring, mast, beacon);
+    grp.position.set(pt.x, 0.2, pt.z);
+    scene.add(grp);
+    state.reconBuoys.push({ group: grp, ring, x: pt.x, z: pt.z, phase: i * 1.3 });
+  }
+}
+
+function ensureHostileFortStanding() {
+  if (state.forts.some((f) => f.alive)) return;
+  if (state.forts.length > 0) {
+    const f = state.forts[0];
+    f.alive = true;
+    f.hp = f.maxHp;
+    f.hpBar.group.visible = true;
+  }
+}
+
+function updateMissionObjects(dt) {
+  const p = state.player;
+  const t = state.time;
+
+  // 1. Castaway Crew Rafts
+  for (let i = state.rescueRafts.length - 1; i >= 0; i--) {
+    const r = state.rescueRafts[i];
+    r.group.position.y = getWaveHeight(r.x, r.z, t) * 0.7 + 0.25;
+    r.group.rotation.z = Math.sin(t * 2.2 + r.phase) * 0.1;
+    r.flareTimer -= dt;
+    if (r.flareTimer <= 0) {
+      r.flareTimer = 0.42;
+      spawnParticles(r.x, 1.8, r.z, 1, 0xff8833, 0.5, 1.4, 0.65, 1.0, 4.2, 0.32, 0.55);
+    }
+
+    if (p && p.alive && Math.hypot(p.x - r.x, p.z - r.z) < p.radius + 7.5) {
+      scene.remove(r.group);
+      state.rescueRafts.splice(i, 1);
+      sfx.playCoins();
+      spawnParticles(r.x, 2.0, r.z, 10, 0x58eb85, 2, 5, 0.45, 0.85, 2.5, 0.4, 0.75);
+      spawnDamagePopup(r.x, 5.5, r.z, 'CREW RESCUED!', 'heal');
+      const res = recordContractEvent(CONTRACT_TYPES.CREW_RESCUE, 1);
+      if (res?.completedNow && state.activeContract) {
+        showToast('ALL SURVIVORS ABOARD! RETURN TO PORT ROYAL TO CLAIM!', 3200);
+      } else {
+        showToast(`SURVIVORS HAULED ABOARD! (${state.activeContract?.progress || 1}/${state.activeContract?.target || 2})`, 2000);
+      }
+    }
+  }
+
+  // 2. Naval Recon Patrol Buoys
+  for (let i = state.reconBuoys.length - 1; i >= 0; i--) {
+    const b = state.reconBuoys[i];
+    b.group.position.y = getWaveHeight(b.x, b.z, t) * 0.65 + 0.2;
+    const sc = 1.0 + Math.sin(t * 3.5 + b.phase) * 0.08;
+    b.ring.scale.set(sc, 1, sc);
+
+    if (p && p.alive && Math.hypot(p.x - b.x, p.z - b.z) < p.radius + 8.5) {
+      scene.remove(b.group);
+      state.reconBuoys.splice(i, 1);
+      sfx.playCoins();
+      spawnParticles(b.x, 2.4, b.z, 10, 0x62e5ff, 2, 5, 0.45, 0.85, 2.5, 0.4, 0.75);
+      spawnDamagePopup(b.x, 6.0, b.z, 'CHARTED!', 'chain');
+      const res = recordContractEvent(CONTRACT_TYPES.RECON_PATROL, 1);
+      if (res?.completedNow && state.activeContract) {
+        showToast('ARCHIPELAGO CHARTED! RETURN TO PORT ROYAL TO CLAIM!', 3200);
+      } else {
+        showToast(`SECTOR CHARTED! (${state.activeContract?.progress || 1}/${state.activeContract?.target || 3})`, 2000);
+      }
+    }
+  }
+}
+
+function spawnActiveContractObjectives() {
+  if (!state.activeContract || state.activeContract.status !== 'active') return;
+  const remaining = Math.max(1, state.activeContract.target - state.activeContract.progress);
+  if (state.activeContract.type === CONTRACT_TYPES.BOSS_HUNT) {
+    spawnContractBoss();
+  } else if (state.activeContract.type === CONTRACT_TYPES.CREW_RESCUE) {
+    spawnCrewRescueMission(remaining);
+  } else if (state.activeContract.type === CONTRACT_TYPES.RECON_PATROL) {
+    spawnReconPatrolMission(remaining);
+  } else if (state.activeContract.type === CONTRACT_TYPES.FORT_ASSAULT) {
+    ensureHostileFortStanding();
+  }
+}
+
 function acceptContractOffer(offerId) {
   if (isActiveContractReadyToClaim()) {
     showToast('CLAIM YOUR COMPLETED CONTRACT FIRST!', 2200);
@@ -2383,12 +2550,11 @@ function acceptContractOffer(offerId) {
   if (state.activeContract && state.activeContract.id === offer.id) return;
 
   const prevTitle = state.activeContract ? state.activeContract.title : null;
+  clearMissionObjects();
   state.activeContract = cloneOfferAsActive(offer);
   saveCareer();
 
-  if (state.activeContract.type === CONTRACT_TYPES.BOSS_HUNT) {
-    spawnContractBoss();
-  }
+  spawnActiveContractObjectives();
 
   sfx.playCoins();
   refreshShopUI();
@@ -2398,6 +2564,10 @@ function acceptContractOffer(offerId) {
     showToast(`ABANDONED "${prevTitle}" • ACCEPTED: ${state.activeContract.title}`, 2800);
   } else if (state.activeContract.type === CONTRACT_TYPES.CONVOY_ESCORT) {
     showToast(`ACCEPTED: ${state.activeContract.title} — SET SAIL TO MEET CONVOY!`, 3000);
+  } else if (state.activeContract.type === CONTRACT_TYPES.CREW_RESCUE) {
+    showToast(`DISTRESS FLARES SPOTTED! FOLLOW GREEN BLIPS ON RADAR!`, 3200);
+  } else if (state.activeContract.type === CONTRACT_TYPES.RECON_PATROL) {
+    showToast(`RECON BUOYS MARKED! SAIL THROUGH CYAN MARKERS ON RADAR!`, 3200);
   } else {
     showToast(`CONTRACT ACCEPTED: ${state.activeContract.title} — ${state.activeContract.objective}`, 2800);
   }
@@ -2406,6 +2576,7 @@ function acceptContractOffer(offerId) {
 function abandonActiveContract() {
   if (!state.activeContract || state.activeContract.status !== 'active') return;
   const oldTitle = state.activeContract.title;
+  clearMissionObjects();
   state.activeContract = null;
   saveCareer();
   refreshShopUI();
@@ -4072,9 +4243,15 @@ function updateProjectiles(dt) {
             spawnParticles(fort.x, 5.5, fort.z, 22, 0xff7b29, 4, 11, 0.7, 1.4, 2, 0.9, 1.9);
             spawnSalvageCrate(fort.x, fort.z + fort.radius + 5);
             state.gold += 350;
-            state.xp += 50;
+            state.xp += 45;
+            const fortRes = recordContractEvent(CONTRACT_TYPES.FORT_ASSAULT, 1);
             saveCareer();
-            showToast(`💥 ${fort.name} PIRATE FORT DESTROYED! +350 GOLD & +50 XP!`, 3400);
+            showToast(
+              fortRes?.completedNow
+                ? `💥 ${fort.name} DESTROYED! FORT CONTRACT READY AT PORT ROYAL!`
+                : `💥 ${fort.name} PIRATE FORT DESTROYED! +350 GOLD & +45 XP!`,
+              3400
+            );
           }
           remove = true;
           break;
@@ -4947,6 +5124,44 @@ function drawRadar() {
     radarCtx.fillRect(rx - 2, ry - 2, 4, 4);
   }
 
+  // Castaway Crew Rescue Rafts (bright green blips, clamped to radar rim!)
+  for (const r of state.rescueRafts) {
+    let dx = r.x - p.x;
+    let dz = r.z - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d > radarRange - 7) {
+      dx = (dx / d) * (radarRange - 7);
+      dz = (dz / d) * (radarRange - 7);
+    }
+    const rx = cx + dx * scale;
+    const ry = cy + dz * scale;
+    radarCtx.fillStyle = '#58eb85';
+    radarCtx.strokeStyle = '#ffffff';
+    radarCtx.lineWidth = 1.2;
+    radarCtx.beginPath();
+    radarCtx.arc(rx, ry, 3.8, 0, Math.PI * 2);
+    radarCtx.fill();
+    radarCtx.stroke();
+  }
+
+  // Naval Recon Patrol Buoys (bright cyan diamond blips, clamped to radar rim!)
+  for (const b of state.reconBuoys) {
+    let dx = b.x - p.x;
+    let dz = b.z - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d > radarRange - 7) {
+      dx = (dx / d) * (radarRange - 7);
+      dz = (dz / d) * (radarRange - 7);
+    }
+    const rx = cx + dx * scale;
+    const ry = cy + dz * scale;
+    radarCtx.fillStyle = '#62e5ff';
+    radarCtx.strokeStyle = '#fff5c2';
+    radarCtx.lineWidth = 1.2;
+    radarCtx.fillRect(rx - 3, ry - 3, 6, 6);
+    radarCtx.strokeRect(rx - 3, ry - 3, 6, 6);
+  }
+
   // Escort ships (cyan dots)
   for (const esc of state.escorts) {
     if (!esc.alive) continue;
@@ -5482,6 +5697,7 @@ function animate(ts) {
     updateHarborDock(dt);
     updateShoreFoam(state.time);
     updateWildlife(dt);
+    updateMissionObjects(dt);
     updateSalvageCrates(dt);
     updatePendingShots(dt);
     updateProjectiles(dt);
@@ -5541,6 +5757,7 @@ async function init() {
     buildIslands();
     initWildlife();
     startWave(state.wave, { reason: 'init' });
+    spawnActiveContractObjectives();
     state.running = false; // Wait cleanly on the Title & Faction Select screen until player clicks SET SAIL!
     updateMusicState(0);
     if (document.hidden) {

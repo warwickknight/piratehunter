@@ -6,6 +6,9 @@ export const CONTRACT_TYPES = Object.freeze({
   SALVAGE_RECOVERY: 'salvage_recovery',
   CONVOY_ESCORT: 'convoy_escort',
   BOSS_HUNT: 'boss_hunt',
+  CREW_RESCUE: 'crew_rescue',
+  FORT_ASSAULT: 'fort_assault',
+  RECON_PATROL: 'recon_patrol',
 });
 
 const VALID_TYPES = new Set(Object.values(CONTRACT_TYPES));
@@ -39,6 +42,27 @@ const TYPE_META = {
     maxTarget: 3,
     titles: ['Dread Brig Bounty', 'Corsair Flagship Hunt', 'Ironclad Takedown'],
   },
+  [CONTRACT_TYPES.CREW_RESCUE]: {
+    icon: '🆘',
+    shortLabel: 'RESCUE',
+    minTarget: 1,
+    maxTarget: 5,
+    titles: ['Shipwreck Survivors', 'Castaway Rescue', 'Distress Flare Run'],
+  },
+  [CONTRACT_TYPES.FORT_ASSAULT]: {
+    icon: '🏰',
+    shortLabel: 'FORT',
+    minTarget: 1,
+    maxTarget: 2,
+    titles: ['Pirate Fort Assault', 'Bastion Bombardment', 'Silence the Battery'],
+  },
+  [CONTRACT_TYPES.RECON_PATROL]: {
+    icon: '🧭',
+    shortLabel: 'RECON',
+    minTarget: 2,
+    maxTarget: 4,
+    titles: ['Archipelago Recon', 'Charting Patrol', 'Scout the Shoals'],
+  },
 };
 
 function clampInt(val, min, max) {
@@ -61,8 +85,16 @@ export function buildContractObjective(type, target) {
         : `Escort ${target} merchant convoys to Port Royal`;
     case CONTRACT_TYPES.BOSS_HUNT:
       return target === 1
-        ? 'Sink a Dread Pirate Brig'
-        : `Sink ${target} Dread Pirate Brigs`;
+        ? 'Sink a Dread Pirate Flagship'
+        : `Sink ${target} Dread Pirate Flagships`;
+    case CONTRACT_TYPES.CREW_RESCUE:
+      return `Rescue ${target} stranded crew raft${target === 1 ? '' : 's'}`;
+    case CONTRACT_TYPES.FORT_ASSAULT:
+      return target === 1
+        ? 'Destroy a Hostile Pirate Fort'
+        : `Destroy ${target} Hostile Pirate Forts`;
+    case CONTRACT_TYPES.RECON_PATROL:
+      return `Sail through ${target} naval recon buoys`;
     default:
       return 'Complete Admiralty orders';
   }
@@ -94,7 +126,16 @@ export function computeContractRewards(type, target, wave, rankIdx) {
   } else if (type === CONTRACT_TYPES.CONVOY_ESCORT) {
     // Bonus payout on top of the merchant convoy's base arrival gold/XP
     baseGold = 170 * target;
-    baseXp = 35 * target;
+    baseXp = 45 * target;
+  } else if (type === CONTRACT_TYPES.CREW_RESCUE) {
+    baseGold = 135 + target * 55;
+    baseXp = 40 + target * 18;
+  } else if (type === CONTRACT_TYPES.FORT_ASSAULT) {
+    baseGold = 280 * target;
+    baseXp = 90 * target;
+  } else if (type === CONTRACT_TYPES.RECON_PATROL) {
+    baseGold = 110 + target * 45;
+    baseXp = 35 + target * 15;
   }
 
   return {
@@ -113,6 +154,10 @@ function createContractOffer(type, wave, rankIdx, seed) {
     target = clampInt(2 + Math.floor((safeWave + safeRank) / 2), 2, 6);
   } else if (type === CONTRACT_TYPES.SALVAGE_RECOVERY) {
     target = clampInt(2 + Math.floor((safeWave + safeRank) / 3), 2, 5);
+  } else if (type === CONTRACT_TYPES.CREW_RESCUE) {
+    target = clampInt(2 + Math.floor(safeRank / 2), 2, 3);
+  } else if (type === CONTRACT_TYPES.RECON_PATROL) {
+    target = 3;
   } else {
     target = 1;
   }
@@ -147,21 +192,39 @@ export function generateContractBoard(wave, rankIdx, completedCount = 0, lastCom
   const safeRank = clampInt(Number.isFinite(rankIdx) ? rankIdx : 0, 0, 3);
   const seed = clampInt(Number.isFinite(completedCount) ? completedCount : 0, 0, 100000);
 
-  let thirdType = CONTRACT_TYPES.CONVOY_ESCORT;
-  if (safeWave >= 2) {
-    if (lastCompletedType === CONTRACT_TYPES.BOSS_HUNT) {
-      thirdType = CONTRACT_TYPES.CONVOY_ESCORT;
-    } else if (lastCompletedType === CONTRACT_TYPES.CONVOY_ESCORT) {
-      thirdType = CONTRACT_TYPES.BOSS_HUNT;
-    } else {
-      thirdType = (safeWave + seed) % 2 === 0 ? CONTRACT_TYPES.BOSS_HUNT : CONTRACT_TYPES.CONVOY_ESCORT;
-    }
+  // Slot 1: Crew Rescue / Recon Patrol (always showcases exploration & rescue missions!)
+  const exploreType = lastCompletedType === CONTRACT_TYPES.CREW_RESCUE
+    ? CONTRACT_TYPES.RECON_PATROL
+    : (lastCompletedType === CONTRACT_TYPES.RECON_PATROL
+        ? CONTRACT_TYPES.CREW_RESCUE
+        : (seed % 2 === 0 ? CONTRACT_TYPES.CREW_RESCUE : CONTRACT_TYPES.RECON_PATROL));
+
+  // Slot 2: Pirate Hunt / Salvage Recovery
+  const huntType = lastCompletedType === CONTRACT_TYPES.PIRATE_HUNT
+    ? CONTRACT_TYPES.SALVAGE_RECOVERY
+    : CONTRACT_TYPES.PIRATE_HUNT;
+
+  // Slot 3: Fort Assault (or Convoy Escort if just did Fort Assault)
+  const assaultType = lastCompletedType === CONTRACT_TYPES.FORT_ASSAULT
+    ? CONTRACT_TYPES.CONVOY_ESCORT
+    : CONTRACT_TYPES.FORT_ASSAULT;
+
+  // Slot 4: Convoy Escort / Boss Hunt
+  let fourthType = CONTRACT_TYPES.CONVOY_ESCORT;
+  if (safeWave >= 2 || safeRank >= 1) {
+    fourthType = lastCompletedType === CONTRACT_TYPES.BOSS_HUNT
+      ? CONTRACT_TYPES.CONVOY_ESCORT
+      : CONTRACT_TYPES.BOSS_HUNT;
+  }
+  if (fourthType === assaultType) {
+    fourthType = CONTRACT_TYPES.SALVAGE_RECOVERY;
   }
 
   return [
-    createContractOffer(CONTRACT_TYPES.PIRATE_HUNT, safeWave, safeRank, seed),
-    createContractOffer(CONTRACT_TYPES.SALVAGE_RECOVERY, safeWave, safeRank, seed),
-    createContractOffer(thirdType, safeWave, safeRank, seed),
+    createContractOffer(exploreType, safeWave, safeRank, seed),
+    createContractOffer(huntType, safeWave, safeRank, seed),
+    createContractOffer(assaultType, safeWave, safeRank, seed),
+    createContractOffer(fourthType, safeWave, safeRank, seed),
   ];
 }
 
