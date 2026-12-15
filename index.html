@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Pirate Hunter</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="phone-shell">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- TOP HUD BAR -->
+      <div id="top-hud">
+        <button id="rank-pill-btn" class="hud-pill rank-pill" type="button" title="Click or press Tab to cycle Flagship class">
+          <div class="crown-icon" aria-hidden="true">👑</div>
+          <div class="rank-info">
+            <div id="rank-label" class="rank-title">LIEUTENANT • SLOOP</div>
+            <div class="xp-bar-track">
+              <div id="xp-bar-fill" class="xp-bar-fill"></div>
+            </div>
+          </div>
+        </button>
+
+        <div class="hud-pill stat-pill">
+          <div class="stat-label">FLEET</div>
+          <div id="fleet-val" class="stat-value">1/1</div>
+        </div>
+
+        <div class="hud-pill stat-pill">
+          <div class="stat-label">BOUNTY</div>
+          <div id="bounty-val" class="stat-value">0/3 SUNK</div>
+        </div>
+
+        <div class="compass-widget" title="Wind Direction">
+          <span class="c-dir c-n">N</span>
+          <span class="c-dir c-e">E</span>
+          <span class="c-dir c-s">S</span>
+          <span class="c-dir c-w">W</span>
+          <div id="wind-needle" class="wind-needle">
+            <div class="needle-head"></div>
+            <div class="needle-tail"></div>
+          </div>
+          <div class="compass-center"></div>
+        </div>
+      </div>
+
+      <!-- PLAYER HULL BAR, GOLD & WIND INDICATOR -->
+      <div id="status-strip">
+        <div class="hull-bar-wrap">
+          <span class="hull-label">HULL</span>
+          <div class="hull-track">
+            <div id="player-hp-fill" class="hull-fill"></div>
+          </div>
+        </div>
+        <div id="gold-badge" class="gold-badge">🪙 0</div>
+        <div id="wind-status" class="wind-badge">WIND: FAIR</div>
+        <button id="mute-btn" class="mute-btn" type="button" title="Toggle Sound">🔊</button>
+      </div>
+
+      <!-- HARBOR RETURN PROMPT / DRYDOCK BUTTON -->
+      <div id="harbor-prompt" class="harbor-prompt hidden">⚓ RETURN TO PORT ROYAL TO CLAIM REWARD</div>
+      <button id="drydock-btn" class="drydock-btn hidden" type="button">⚓ PORT ROYAL DRYDOCK</button>
+
+      <!-- NAUTICAL RADAR MINIMAP -->
+      <div class="radar-wrap" title="Sea Chart">
+        <canvas id="radar-canvas" width="92" height="92"></canvas>
+        <div id="region-label" class="region-label">PORT ROYAL</div>
+      </div>
+
+      <!-- FLOATING TOAST BANNER -->
+      <div id="toast-banner" class="toast hidden"></div>
+
+      <!-- BOTTOM CONTROLS -->
+      <div id="bottom-hud">
+        <!-- Ship's Wheel Drag-to-Steer Joystick -->
+        <div id="wheel-zone" class="wheel-zone" aria-label="Steer Joystick">
+          <div id="wheel-ring" class="wheel-ring">
+            <svg id="wheel-svg" viewBox="0 0 100 100" class="wheel-svg">
+              <circle cx="50" cy="50" r="34" fill="none" stroke="currentColor" stroke-width="5" />
+              <circle cx="50" cy="50" r="10" fill="none" stroke="currentColor" stroke-width="4" />
+              <g stroke="currentColor" stroke-width="4" stroke-linecap="round">
+                <line x1="50" y1="6" x2="50" y2="94" />
+                <line x1="6" y1="50" x2="94" y2="50" />
+                <line x1="19" y1="19" x2="81" y2="81" />
+                <line x1="81" y1="19" x2="19" y2="81" />
+              </g>
+            </svg>
+            <div id="wheel-knob" class="wheel-knob"></div>
+          </div>
+        </div>
+
+        <!-- Fleet Stance Toggle -->
+        <div class="stance-toggle">
+          <button id="stance-line" class="stance-btn active" type="button">
+            <span class="stance-icon">▬ ▬ ▬</span>
+            <span class="stance-text">LINE</span>
+          </button>
+          <div class="stance-divider"></div>
+          <button id="stance-protect" class="stance-btn" type="button">
+            <span class="stance-icon">🛡</span>
+            <span class="stance-text">PROTECT</span>
+          </button>
+        </div>
+
+        <!-- Active Skill Buttons -->
+        <div class="skills-col">
+          <button id="skill-fullsail" class="skill-btn" type="button" title="Full Sail (Speed Boost)">
+            <span class="skill-icon">⛵</span>
+            <span class="skill-name">FULL SAIL</span>
+            <div class="cooldown-mask" id="cd-fullsail"></div>
+          </button>
+          <button id="skill-repair" class="skill-btn" type="button" title="Repair Hull">
+            <span class="skill-icon">🔧</span>
+            <span class="skill-name">REPAIR</span>
+            <div class="cooldown-mask" id="cd-repair"></div>
+          </button>
+          <button id="skill-grapeshot" class="skill-btn" type="button" title="Grape Shot Broadside">
+            <span class="skill-icon">💣</span>
+            <span class="skill-name">GRAPE SHOT</span>
+            <div class="cooldown-mask" id="cd-grapeshot"></div>
+          </button>
+        </div>
+      </div>
+
+      <!-- PORT ROYAL DRYDOCK SHOP OVERLAY -->
+      <div id="shop-overlay" class="overlay hidden">
+        <div class="overlay-card shop-card">
+          <div class="overlay-badge">PORT ROYAL DRYDOCK</div>
+          <h1>NAVAL OUTFITTER</h1>
+          <div id="shop-gold" class="shop-gold">🪙 0 GOLD</div>
+          <div class="shop-list">
+            <button id="upg-hull" class="shop-item" type="button">
+              <div class="shop-item-left">
+                <div class="shop-item-title">🛡 Reinforced Oak Hull</div>
+                <div id="upg-hull-sub" class="shop-item-sub">Lv 0 • +40 Max HP & Repair</div>
+              </div>
+              <span id="upg-hull-cost" class="shop-cost">🪙 150</span>
+            </button>
+            <button id="upg-cannons" class="shop-item" type="button">
+              <div class="shop-item-left">
+                <div class="shop-item-title">💣 Heavy Iron Cannons</div>
+                <div id="upg-cannons-sub" class="shop-item-sub">Lv 0 • +20% Broadside DMG</div>
+              </div>
+              <span id="upg-cannons-cost" class="shop-cost">🪙 175</span>
+            </button>
+            <button id="upg-speed" class="shop-item" type="button">
+              <div class="shop-item-left">
+                <div class="shop-item-title">⛵ Copper Hull Sheathing</div>
+                <div id="upg-speed-sub" class="shop-item-sub">Lv 0 • +12% Sailing Speed</div>
+              </div>
+              <span id="upg-speed-cost" class="shop-cost">🪙 150</span>
+            </button>
+            <button id="btn-start-escort" class="shop-item shop-mission" type="button">
+              <div class="shop-item-left">
+                <div class="shop-item-title">📦 Escort Duty Contract</div>
+                <div class="shop-item-sub">Protect Merchant Convoy to Port Royal</div>
+              </div>
+              <span class="shop-cost">+400 🪙</span>
+            </button>
+          </div>
+          <button id="shop-close-btn" class="overlay-btn" type="button">RETURN TO SEA</button>
+        </div>
+      </div>
+
+      <!-- MISSION END OVERLAY -->
+      <div id="overlay" class="overlay hidden">
+        <div class="overlay-card">
+          <div id="overlay-badge" class="overlay-badge">VICTORY</div>
+          <h1 id="overlay-title">BOUNTY COMPLETE</h1>
+          <p id="overlay-desc">All pirate raiders have been sent to the depths.</p>
+          <button id="overlay-btn" class="overlay-btn" type="button">SAIL AGAIN</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
