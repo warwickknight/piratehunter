@@ -32,7 +32,9 @@ const ctBarFillEl = document.getElementById('ct-bar-fill');
 const dockBarEl = document.getElementById('dock-bar');
 const dockClaimBtn = document.getElementById('dock-claim-btn');
 const drydockBtn = document.getElementById('drydock-btn');
+const dawnBtn = document.getElementById('dawn-btn');
 const castoffBtn = document.getElementById('castoff-btn');
+const timeBadgeEl = document.getElementById('time-badge');
 const muteBtn = document.getElementById('mute-btn');
 const shopOverlayEl = document.getElementById('shop-overlay');
 const shopShipHeadingEl = document.getElementById('shop-ship-heading');
@@ -195,8 +197,8 @@ resize();
 // ============================================================================
 // FACETED LOW-POLY TURQUOISE OCEAN (OPEN CARIBBEAN SEA)
 // ============================================================================
-const OCEAN_SIZE = 960;
-const OCEAN_SEGS = 152;
+const OCEAN_SIZE = 1160;
+const OCEAN_SEGS = 164;
 const OCEAN_CELL_SIZE = OCEAN_SIZE / OCEAN_SEGS;
 const OCEAN_HALF = OCEAN_SIZE * 0.5;
 const rawOceanGeo = new THREE.PlaneGeometry(OCEAN_SIZE, OCEAN_SIZE, OCEAN_SEGS, OCEAN_SEGS);
@@ -353,9 +355,10 @@ function updateOcean(time) {
 // ============================================================================
 // GAME STATE & CONSTANTS
 // ============================================================================
-const ARENA_RADIUS = 360;
+const ARENA_RADIUS = 450;
 const PIRATE_AGGRO_RANGE = 78;
 const PIRATE_DISENGAGE_RANGE = 140;
+const DAY_CYCLE_SECONDS = 180;
 const BROADSIDE_HALF_ANGLE = THREE.MathUtils.degToRad(36);
 const MAX_REFIT_LEVEL = 3;
 const SAVE_KEY = 'pirate_hunter_career_v1';
@@ -467,6 +470,8 @@ const state = {
   stance: 'LINE', // 'LINE' | 'PROTECT'
   windAngle: THREE.MathUtils.degToRad(35),
   windChangeTimer: 28,
+  dayTime: 0.14, // 0..1 cycle (0.14 = bright morning, 0.50 = sunset, 0.72 = moonlit night)
+  nightFactor: 0,
   squall: { active: false, timer: 55, intensity: 0 },
   player: null,
   escorts: [],
@@ -979,6 +984,35 @@ function createShip({
     root.add(hpBar.group);
   }
 
+  // Glowing brass stern lantern (brightens automatically at dusk & night!)
+  const lanternMat = new THREE.MeshBasicMaterial({
+    color: team === 'pirate' ? 0xff7b38 : 0xffe28a,
+    transparent: true,
+    opacity: 0.35,
+  });
+  const lanternHaloMat = new THREE.MeshBasicMaterial({
+    color: team === 'pirate' ? 0xff5a22 : 0xffcc55,
+    transparent: true,
+    opacity: 0.0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const lanternMesh = new THREE.Mesh(lanternCoreGeo, lanternMat);
+  lanternMesh.scale.setScalar(0.75 * scale);
+  lanternMesh.position.set(0, 2.35 * scale + (cannonY - 1.45) * 0.6, wakeOffset * 0.96);
+  const lanternHalo = new THREE.Mesh(lanternCoreGeo, lanternHaloMat);
+  lanternHalo.scale.setScalar(2.8);
+  lanternMesh.add(lanternHalo);
+  root.add(lanternMesh);
+
+  // Subtle warm point light on player flagship to illuminate hull & waves at night
+  let lanternLight = null;
+  if (team === 'player') {
+    lanternLight = new THREE.PointLight(0xffcb66, 0, 42, 1.5);
+    lanternLight.position.set(0, 4.2, wakeOffset * 0.6);
+    root.add(lanternLight);
+  }
+
   scene.add(root);
 
   return {
@@ -990,6 +1024,9 @@ function createShip({
     flag,
     arcs,
     hpBar,
+    lanternMat,
+    lanternHaloMat,
+    lanternLight,
     x,
     z,
     yaw,
@@ -1844,18 +1881,23 @@ function buildIslands() {
     }
   }
 
-  // 2. Scenic named Caribbean islands with 3 distinct Blender archetypes + Hostile Pirate Forts!
+  // 2. Expanded Caribbean Archipelago (15 named islands, 3 Pirate Forts, Volcanic Atolls & Shipwreck Reef!)
   const layout = [
-    { name: 'EMERALD CAY',      x: -76, z: -22, scale: 1.65, rot: 1.1, kind: 'tropical' },
-    { name: 'RUM RUNNER REEF',  x:  80, z: -14, scale: 1.50, rot: 3.6, kind: 'tropical' },
-    { name: 'TORTUGA COVE',     x: -18, z: -98, scale: 1.75, rot: 2.7, kind: 'fort' },
-    { name: 'SMUGGLER SHOALS',  x:  98, z: -112, scale: 1.65, rot: 0.9, kind: 'tropical' },
-    { name: 'REEF OF SKULLS',   x: -135, z: -118, scale: 1.85, rot: 4.3, kind: 'fort' },
-    { name: 'DEAD MAN ATOLL',   x:  18, z: -195, scale: 1.75, rot: 1.8, kind: 'volcanic' },
-    { name: 'PALM BAY',         x: -145, z:  64, scale: 1.60, rot: 5.1, kind: 'tropical' },
-    { name: 'GOLDEN SHOALS',    x:  144, z:  78, scale: 1.70, rot: 2.9, kind: 'tropical' },
-    { name: 'WINDWARD KEY',     x: -95, z: -215, scale: 1.55, rot: 0.2, kind: 'tropical' },
-    { name: 'CORSAIR ROCK',     x:  132, z: -210, scale: 1.65, rot: 3.9, kind: 'volcanic' },
+    { name: 'EMERALD CAY',        x:  -76, z:  -22, scale: 1.65, rot: 1.1, kind: 'tropical' },
+    { name: 'RUM RUNNER REEF',    x:   80, z:  -14, scale: 1.50, rot: 3.6, kind: 'tropical' },
+    { name: 'TORTUGA COVE',       x:  -18, z:  -98, scale: 1.75, rot: 2.7, kind: 'fort' },
+    { name: 'SMUGGLER SHOALS',    x:   98, z: -112, scale: 1.65, rot: 0.9, kind: 'tropical' },
+    { name: 'REEF OF SKULLS',     x: -135, z: -118, scale: 1.85, rot: 4.3, kind: 'fort' },
+    { name: 'DEAD MAN ATOLL',     x:   18, z: -195, scale: 1.75, rot: 1.8, kind: 'volcanic' },
+    { name: 'PALM BAY',           x: -145, z:   64, scale: 1.60, rot: 5.1, kind: 'tropical' },
+    { name: 'GOLDEN SHOALS',      x:  144, z:   78, scale: 1.70, rot: 2.9, kind: 'tropical' },
+    { name: 'WINDWARD KEY',       x:  -95, z: -215, scale: 1.55, rot: 0.2, kind: 'tropical' },
+    { name: 'CORSAIR ROCK',       x:  132, z: -210, scale: 1.65, rot: 3.9, kind: 'volcanic' },
+    { name: 'SIREN REEF',         x: -235, z:  -38, scale: 1.60, rot: 2.4, kind: 'volcanic' },
+    { name: 'CRIMSON CAY',        x:  238, z:  -92, scale: 1.70, rot: 0.7, kind: 'tropical' },
+    { name: 'PELICAN SHOALS',     x: -185, z:  165, scale: 1.55, rot: 4.6, kind: 'tropical' },
+    { name: 'SHIPWRECK COVE',     x: -220, z: -250, scale: 1.70, rot: 1.5, kind: 'tropical', shipwreck: true },
+    { name: 'BLACKBEARD BASTION', x:  195, z: -285, scale: 1.90, rot: 3.2, kind: 'fort' },
   ];
 
   for (let idx = 0; idx < layout.length; idx++) {
@@ -1890,6 +1932,15 @@ function buildIslands() {
         fireCooldown: 2.0,
         hpBar,
       });
+    }
+    if (cfg.shipwreck && assets.pirateSloop) {
+      // Scenic half-sunk tilted pirate wreck off Shipwreck Cove!
+      const wreck = assets.pirateSloop.clone(true);
+      wreck.position.set(cfg.x + 15.5, -0.85, cfg.z + 11.5);
+      wreck.rotation.set(0.24, 0.85, 0.42);
+      wreck.scale.setScalar(0.95);
+      scene.add(wreck);
+      spawnSalvageCrate(cfg.x + 22, cfg.z + 18);
     }
     lagoonZones.push({ x: cfg.x, z: cfg.z, radius: islRadius });
     if (shoreFoamItems.length + 2 <= MAX_SHORE_FOAM) {
@@ -2991,6 +3042,14 @@ castoffBtn.addEventListener('click', () => {
   castOffFromPort();
 });
 
+dawnBtn.addEventListener('click', () => {
+  sfx.unlock();
+  if (!state.docked) return;
+  state.dayTime = 0.08; // Crisp sunlit sunrise!
+  dawnBtn.classList.add('hidden');
+  showToast('☀ ANCHORED UNTIL DAWN — FAIR WINDS!', 2200);
+});
+
 shopCloseBtn.addEventListener('click', () => {
   state.shopOpen = false;
   resetClockOnNextFrame = true;
@@ -3751,8 +3810,9 @@ function updatePirates(dt) {
     const dz = focusTarget.z - pir.z;
     const dist = Math.hypot(dx, dz);
 
-    // Open-world patrol vs engage state transitions
-    if (pir.aiState === 'PATROL' && dist < PIRATE_AGGRO_RANGE && focusTarget.alive) {
+    // Open-world patrol vs engage state transitions (tighter stealth detection at night!)
+    const effectiveAggro = PIRATE_AGGRO_RANGE * (1 - state.nightFactor * 0.35);
+    if (pir.aiState === 'PATROL' && dist < effectiveAggro && focusTarget.alive) {
       pir.aiState = 'ENGAGE';
       showToast(pir.isBoss ? 'DREAD PIRATE BRIG SPOTTED!' : 'PIRATE SAILS SPOTTED — MAN THE CANNONS!', 2000);
     } else if (pir.aiState === 'ENGAGE' && !pir.isConvoyRaider && dist > PIRATE_DISENGAGE_RANGE) {
@@ -4887,13 +4947,63 @@ function updatePirateForts(dt) {
   }
 }
 
-const skyCalm = new THREE.Color(0x3ba2bd);
+const skyDay = new THREE.Color(0x3ba2bd);
+const skySunset = new THREE.Color(0xd47a4a);
+const skyNight = new THREE.Color(0x0d2138);
 const skySquall = new THREE.Color(0x1f495e);
-const fogCalm = new THREE.Color(0x4eb3cc);
+
+const fogDay = new THREE.Color(0x4eb3cc);
+const fogSunset = new THREE.Color(0xd88856);
+const fogNight = new THREE.Color(0x132b44);
 const fogSquall = new THREE.Color(0x28566b);
+
+const sunDayCol = new THREE.Color(0xfff4d6);
+const sunSunsetCol = new THREE.Color(0xff9c4a);
+const moonCol = new THREE.Color(0x9ec8ff);
+
+const hemiSkyDay = new THREE.Color(0xdff7ff);
+const hemiSkyNight = new THREE.Color(0x38618c);
+const hemiGndDay = new THREE.Color(0x1b5e74);
+const hemiGndNight = new THREE.Color(0x0b2236);
+
 const _tmpSky = new THREE.Color();
+const _tmpFog = new THREE.Color();
+const _tmpSun = new THREE.Color();
 
 function updateWeather(dt) {
+  // 1. Advance Day / Sunset / Moonlit Night / Dawn cycle
+  state.dayTime = (state.dayTime + dt / DAY_CYCLE_SECONDS) % 1.0;
+  const t = state.dayTime;
+
+  // Compute dusk/dawn warmth & nightFactor (0 = full day, 1 = full moonlit night)
+  let night = 0;
+  let dusk = 0;
+  if (t >= 0.42 && t < 0.56) {
+    // Golden Sunset
+    const u = (t - 0.42) / 0.14;
+    dusk = Math.sin(u * Math.PI);
+    night = THREE.MathUtils.smoothstep(u, 0.35, 1.0);
+  } else if (t >= 0.56 && t < 0.88) {
+    // Moonlit Night
+    night = 1.0;
+  } else if (t >= 0.88) {
+    // Rose-Gold Dawn
+    const u = (t - 0.88) / 0.12;
+    dusk = Math.sin(u * Math.PI) * 0.85;
+    night = 1.0 - THREE.MathUtils.smoothstep(u, 0.0, 0.75);
+  }
+  state.nightFactor = night;
+
+  // Update time-of-day badge & Wait-for-Dawn dock button
+  const badgeIcon = night > 0.55 ? '🌙' : (dusk > 0.35 ? '🌅' : '☀');
+  if (timeBadgeEl && timeBadgeEl.textContent !== badgeIcon) {
+    timeBadgeEl.textContent = badgeIcon;
+  }
+  if (dawnBtn) {
+    dawnBtn.classList.toggle('hidden', !(state.docked && night > 0.35));
+  }
+
+  // 2. Tropical Squall timer
   const sq = state.squall;
   sq.timer -= dt;
   if (sq.timer <= 0) {
@@ -4906,13 +5016,187 @@ function updateWeather(dt) {
       showToast('☀ SKIES CLEARING OVER THE CARIBBEAN', 2000);
     }
   }
-  const targetI = sq.active ? 1 : 0;
-  sq.intensity = THREE.MathUtils.lerp(sq.intensity, targetI, Math.min(1, dt * 0.8));
-  _tmpSky.copy(skyCalm).lerp(skySquall, sq.intensity);
+  sq.intensity = THREE.MathUtils.lerp(sq.intensity, sq.active ? 1 : 0, Math.min(1, dt * 0.8));
+
+  // 3. Blend Sky, Fog, Sun/Moon, Hemisphere, Lighthouse & Ship Lanterns
+  _tmpSky.copy(skyDay).lerp(skyNight, night).lerp(skySunset, dusk * 0.75).lerp(skySquall, sq.intensity * 0.65);
+  _tmpFog.copy(fogDay).lerp(fogNight, night).lerp(fogSunset, dusk * 0.72).lerp(fogSquall, sq.intensity * 0.65);
   scene.background.copy(_tmpSky);
-  scene.fog.color.copy(fogCalm).lerp(fogSquall, sq.intensity);
-  sunLight.intensity = THREE.MathUtils.lerp(1.85, 1.05, sq.intensity);
+  scene.fog.color.copy(_tmpFog);
+  // Reduced atmospheric visibility at night & during squalls!
+  scene.fog.near = THREE.MathUtils.lerp(150, 82, Math.max(night * 0.85, sq.intensity * 0.55));
+  scene.fog.far = THREE.MathUtils.lerp(340, 200, Math.max(night * 0.85, sq.intensity * 0.55));
+
+  _tmpSun.copy(sunDayCol).lerp(moonCol, night).lerp(sunSunsetCol, dusk * 0.85);
+  sunLight.color.copy(_tmpSun);
+  const baseSunI = THREE.MathUtils.lerp(1.85, 0.72, night);
+  sunLight.intensity = THREE.MathUtils.lerp(baseSunI, baseSunI * 0.62, sq.intensity);
+  hemiLight.color.copy(hemiSkyDay).lerp(hemiSkyNight, night);
+  hemiLight.groundColor.copy(hemiGndDay).lerp(hemiGndNight, night);
+  hemiLight.intensity = THREE.MathUtils.lerp(0.95, 0.58, night);
+
+  // Port Royal Lighthouse sweeps much brighter at dusk & night!
+  lighthouseBeamMat.opacity = THREE.MathUtils.lerp(0.08, 0.28, Math.max(night, dusk * 0.6));
+  harborLanternGlowMat.opacity = THREE.MathUtils.lerp(0.24, 0.68, night);
+
+  // Glow all ship brass stern lanterns & player deck lantern light at night
+  const lGlow = Math.max(night, dusk * 0.55);
+  const updateLantern = (ship) => {
+    if (!ship || !ship.lanternMat) return;
+    ship.lanternMat.opacity = 0.25 + lGlow * 0.75;
+    ship.lanternHaloMat.opacity = lGlow * 0.58;
+    if (ship.lanternLight) {
+      ship.lanternLight.intensity = lGlow * 2.4;
+    }
+  };
+  updateLantern(state.player);
+  updateLantern(state.merchant);
+  for (let i = 0; i < state.escorts.length; i++) updateLantern(state.escorts[i]);
+  for (let i = 0; i < state.pirates.length; i++) updateLantern(state.pirates[i]);
+
   sfx.setSquallLevel(sq.intensity);
+}
+
+// ============================================================================
+// CARIBBEAN WILDLIFE: CIRCLING SEABIRDS, LEAPING DOLPHINS & SURFACING WHALES
+// ============================================================================
+const wildlife = {
+  birds: [],
+  dolphins: [],
+  whales: [],
+};
+
+function initWildlife() {
+  // 1. Low-poly white circling gulls above islands & Port Royal
+  const wingGeo = new THREE.BoxGeometry(0.95, 0.08, 0.28);
+  wingGeo.translate(0.45, 0, 0);
+  const birdMat = new THREE.MeshStandardMaterial({ color: 0xf4f7fa, flatShading: true, roughness: 0.85 });
+  const anchors = [
+    { x: 0, z: 62 },
+    { x: -76, z: -22 },
+    { x: 80, z: -14 },
+    { x: -18, z: -98 },
+    { x: 18, z: -195 },
+    { x: -145, z: 64 },
+  ];
+  for (let i = 0; i < 14; i++) {
+    const a = anchors[i % anchors.length];
+    const grp = new THREE.Group();
+    const lw = new THREE.Mesh(wingGeo, birdMat);
+    const rw = new THREE.Mesh(wingGeo, birdMat);
+    rw.scale.x = -1;
+    grp.add(lw, rw);
+    scene.add(grp);
+    wildlife.birds.push({
+      group: grp,
+      lw,
+      rw,
+      cx: a.x,
+      cz: a.z,
+      radius: 16 + (i % 4) * 6,
+      height: 15 + (i % 5) * 3.2,
+      speed: (0.28 + (i % 3) * 0.08) * (i % 2 === 0 ? 1 : -1),
+      phase: i * 1.37,
+    });
+  }
+
+  // 2. Low-poly silver-blue leaping dolphins
+  const dolBodyGeo = new THREE.ConeGeometry(0.36, 2.3, 5);
+  dolBodyGeo.rotateX(-Math.PI / 2);
+  const dolMat = new THREE.MeshStandardMaterial({ color: 0x5c89a6, flatShading: true, roughness: 0.45 });
+  for (let i = 0; i < 6; i++) {
+    const mesh = new THREE.Mesh(dolBodyGeo, dolMat);
+    scene.add(mesh);
+    wildlife.dolphins.push({
+      mesh,
+      cx: (i < 3 ? -38 : 52),
+      cz: (i < 3 ? -48 : -64),
+      radius: 26 + (i % 3) * 5,
+      speed: 0.34,
+      phase: (i % 3) * 0.45 + (i >= 3 ? 2.4 : 0),
+      jumpPhase: i * 1.1,
+      wasAbove: false,
+    });
+  }
+
+  // 3. Low-poly majestic surfacing whales in outer waters
+  const whaleGeo = new THREE.BoxGeometry(3.2, 2.2, 9.5);
+  const whaleTailGeo = new THREE.BoxGeometry(4.2, 0.35, 2.4);
+  const whaleMat = new THREE.MeshStandardMaterial({ color: 0x2a455e, flatShading: true, roughness: 0.65 });
+  const whaleSpots = [
+    { cx: -115, cz: -45, r: 48 },
+    { cx: 135, cz: -145, r: 54 },
+  ];
+  whaleSpots.forEach((ws, idx) => {
+    const grp = new THREE.Group();
+    const body = new THREE.Mesh(whaleGeo, whaleMat);
+    const tail = new THREE.Mesh(whaleTailGeo, whaleMat);
+    tail.position.set(0, 0.2, 5.4);
+    grp.add(body, tail);
+    scene.add(grp);
+    wildlife.whales.push({
+      group: grp,
+      cx: ws.cx,
+      cz: ws.cz,
+      radius: ws.r,
+      phase: idx * 3.1,
+      spoutCooldown: 4 + idx * 5,
+    });
+  });
+}
+
+function updateWildlife(dt) {
+  const t = state.time;
+
+  // Seabirds circling & flapping
+  for (let i = 0; i < wildlife.birds.length; i++) {
+    const b = wildlife.birds[i];
+    const ang = t * b.speed + b.phase;
+    const x = b.cx + Math.cos(ang) * b.radius;
+    const z = b.cz + Math.sin(ang) * b.radius;
+    b.group.position.set(x, b.height + Math.sin(t * 1.6 + b.phase) * 1.1, z);
+    b.group.rotation.y = -ang + (b.speed > 0 ? 0 : Math.PI);
+    const flap = Math.sin(t * 7.5 + b.phase * 2) * 0.42;
+    b.lw.rotation.z = flap;
+    b.rw.rotation.z = -flap;
+  }
+
+  // Leaping dolphins arcing out of the waves
+  for (let i = 0; i < wildlife.dolphins.length; i++) {
+    const d = wildlife.dolphins[i];
+    const ang = t * d.speed + d.phase;
+    const x = d.cx + Math.cos(ang) * d.radius;
+    const z = d.cz + Math.sin(ang) * d.radius;
+    const jumpCycle = Math.sin(t * 2.4 + d.jumpPhase);
+    const y = jumpCycle > 0.15 ? (jumpCycle - 0.15) * 3.2 - 0.35 : -1.6;
+    const above = y > 0.05;
+    if (above && !d.wasAbove) {
+      spawnParticles(x, 0.3, z, 3, 0xeaf9ff, 1.2, 3.0, 0.25, 0.45, -10, 0.22, 0.42);
+    }
+    d.wasAbove = above;
+    d.mesh.position.set(x, y, z);
+    d.mesh.rotation.y = -ang;
+    d.mesh.rotation.x = -Math.cos(t * 2.4 + d.jumpPhase) * 0.55;
+  }
+
+  // Surfacing whales with periodic water spouts!
+  for (let i = 0; i < wildlife.whales.length; i++) {
+    const w = wildlife.whales[i];
+    const ang = t * 0.065 + w.phase;
+    const x = w.cx + Math.cos(ang) * w.radius;
+    const z = w.cz + Math.sin(ang) * w.radius;
+    const surfaceWave = Math.sin(t * 0.32 + w.phase);
+    const y = surfaceWave > 0.2 ? (surfaceWave - 0.2) * 1.75 - 0.6 : -2.6;
+    w.group.position.set(x, y, z);
+    w.group.rotation.y = -ang;
+    w.group.rotation.x = -Math.cos(t * 0.32 + w.phase) * 0.14;
+
+    w.spoutCooldown -= dt;
+    if (y > 0.25 && w.spoutCooldown <= 0) {
+      w.spoutCooldown = 9.0;
+      spawnParticles(x, y + 1.4, z, 8, 0xeaf9ff, 1.5, 4.5, 0.6, 1.1, -6, 0.45, 0.9);
+    }
+  }
 }
 
 const _collisionShips = [];
@@ -5059,6 +5343,7 @@ function animate(ts) {
     updatePirateForts(dt);
     updateHarborDock(dt);
     updateShoreFoam(state.time);
+    updateWildlife(dt);
     updateSalvageCrates(dt);
     updatePendingShots(dt);
     updateProjectiles(dt);
@@ -5116,6 +5401,7 @@ async function init() {
     factionBritishBtn.classList.toggle('active', state.faction !== 'spanish');
     factionSpanishBtn.classList.toggle('active', state.faction === 'spanish');
     buildIslands();
+    initWildlife();
     startWave(state.wave, { reason: 'init' });
     state.running = false; // Wait cleanly on the Title & Faction Select screen until player clicks SET SAIL!
     if (document.hidden) {

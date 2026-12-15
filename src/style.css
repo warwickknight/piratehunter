@@ -1814,3 +1814,24 @@ html, body {
   color: #a5c7da;
   margin-top: 2px;
 }
+
+/* ================= TIME OF DAY BADGE & WAIT FOR DAWN ================= */
+.time-badge {
+  background: rgba(20, 40, 56, 0.84);
+  border: 1px solid rgba(243, 200, 98, 0.4);
+  border-radius: 10px;
+  padding: 3px 7px;
+  font-size: 12px;
+  line-height: 1.2;
+  color: #ffe8a3;
+}
+
+.dock-dawn-btn {
+  background: linear-gradient(180deg, #ffbe66 0%, #d97a29 100%);
+  border: 1.5px solid #ffe8bd;
+  color: #1f1710;
+}
+
+.dock-dawn-btn.hidden {
+  display: none;
+}
