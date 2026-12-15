@@ -1012,6 +1012,7 @@ function createShip({
     starboardHasTarget: false,
     wakeTimer: 0,
     hitFlash: 0,
+    ramCooldown: 0,
     sailSlowTimer: 0,
     damageSmokeTimer: 0,
     aiPhase: Math.random() * Math.PI * 2,
@@ -3500,6 +3501,7 @@ function stepShip(ship, dt, desiredTurn, speedMul = 1.0) {
   // Reload timers
   ship.portCooldown = Math.max(0, ship.portCooldown - dt);
   ship.starboardCooldown = Math.max(0, ship.starboardCooldown - dt);
+  ship.ramCooldown = Math.max(0, ship.ramCooldown - dt);
 
   // Hit flash visual feedback
   if (ship.hitFlash > 0) {
@@ -4907,6 +4909,103 @@ function updateWeather(dt) {
   sunLight.intensity = THREE.MathUtils.lerp(1.85, 1.05, sq.intensity);
 }
 
+const _collisionShips = [];
+
+function resolveShipCollisions(dt) {
+  _collisionShips.length = 0;
+  if (state.player && state.player.alive && !state.docked) _collisionShips.push(state.player);
+  for (let i = 0; i < state.escorts.length; i++) {
+    if (state.escorts[i].alive) _collisionShips.push(state.escorts[i]);
+  }
+  if (state.merchant && state.merchant.alive) _collisionShips.push(state.merchant);
+  for (let i = 0; i < state.pirates.length; i++) {
+    if (state.pirates[i].alive) _collisionShips.push(state.pirates[i]);
+  }
+
+  const n = _collisionShips.length;
+  for (let i = 0; i < n; i++) {
+    const a = _collisionShips[i];
+    for (let j = i + 1; j < n; j++) {
+      const b = _collisionShips[j];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const minDist = (a.radius + b.radius) * 0.78;
+      const distSq = dx * dx + dz * dz;
+      if (distSq >= minDist * minDist) continue;
+
+      const dist = Math.sqrt(distSq) || 0.001;
+      const nx = dx / dist;
+      const nz = dz / dist;
+      const overlap = minDist - dist;
+
+      // Mass-weighted separation (larger warships push smaller sloops aside!)
+      const massA = a.radius * a.radius;
+      const massB = b.radius * b.radius;
+      const totalMass = massA + massB;
+      const ratioA = massB / totalMass;
+      const ratioB = massA / totalMass;
+
+      a.x -= nx * overlap * ratioA;
+      a.z -= nz * overlap * ratioA;
+      b.x += nx * overlap * ratioB;
+      b.z += nz * overlap * ratioB;
+
+      a.root.position.x = a.x;
+      a.root.position.z = a.z;
+      b.root.position.x = b.x;
+      b.root.position.z = b.z;
+
+      // Relative velocity along collision normal
+      const vax = -Math.sin(a.yaw) * a.speed;
+      const vaz = -Math.cos(a.yaw) * a.speed;
+      const vbx = -Math.sin(b.yaw) * b.speed;
+      const vbz = -Math.cos(b.yaw) * b.speed;
+      const relImpact = (vax - vbx) * nx + (vaz - vbz) * nz;
+
+      // Slightly dampen speeds on scrape/impact so ships grind realistically
+      if (relImpact > 1.5) {
+        a.speed *= 0.86;
+        b.speed *= 0.86;
+      }
+
+      // Hostile ramming damage (friendly ships gently bump with zero damage)
+      const isHostile = (a.team === 'pirate') !== (b.team === 'pirate');
+      if (isHostile && relImpact > 3.5 && a.ramCooldown <= 0 && b.ramCooldown <= 0) {
+        a.ramCooldown = 0.8;
+        b.ramCooldown = 0.8;
+
+        const hitX = (a.x + b.x) * 0.5;
+        const hitZ = (a.z + b.z) * 0.5;
+
+        // Bow alignment bonus: ship striking with its bow deals heavy ramming damage & takes less recoil
+        const aBowAlign = Math.max(0, (-Math.sin(a.yaw)) * nx + (-Math.cos(a.yaw)) * nz);
+        const bBowAlign = Math.max(0, (-Math.sin(b.yaw)) * (-nx) + (-Math.cos(b.yaw)) * (-nz));
+
+        const speedFactor = THREE.MathUtils.clamp(relImpact / 12, 0.5, 1.8);
+        const dmgToB = Math.round((14 + aBowAlign * 22) * (massA / massB) ** 0.45 * speedFactor);
+        const dmgToA = Math.round((14 + bBowAlign * 22) * (massB / massA) ** 0.45 * speedFactor);
+
+        // Foam spray + wood crunch VFX
+        spawnParticles(hitX, 1.4, hitZ, 8, 0xeaf9ff, 2.5, 6.5, 0.35, 0.65, -10, 0.45, 0.85);
+        sfx.playCannon(false);
+
+        if (dmgToB >= 6) {
+          damageShip(b, dmgToB, hitX, 1.8, hitZ);
+          if (aBowAlign > 0.72 && a.team === 'player') {
+            spawnDamagePopup(b.x, 7.6, b.z, `RAM!`, 'crit');
+          }
+        }
+        if (dmgToA >= 6) {
+          damageShip(a, dmgToA, hitX, 1.8, hitZ);
+          if (bBowAlign > 0.72 && b.team === 'player') {
+            spawnDamagePopup(a.x, 7.6, a.z, `RAM!`, 'crit');
+          }
+        }
+      }
+    }
+  }
+}
+
 function animate(ts) {
   requestAnimationFrame(animate);
   if (resetClockOnNextFrame) {
@@ -4950,6 +5049,7 @@ function animate(ts) {
     updateEscorts(dt);
     updateMerchant(dt);
     updatePirates(dt);
+    resolveShipCollisions(dt);
     updatePirateForts(dt);
     updateHarborDock(dt);
     updateShoreFoam(state.time);
