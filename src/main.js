@@ -16,7 +16,9 @@ const windNeedleEl = document.getElementById('wind-needle');
 const windStatusEl = document.getElementById('wind-status');
 const goldBadgeEl = document.getElementById('gold-badge');
 const harborPromptEl = document.getElementById('harbor-prompt');
+const dockBarEl = document.getElementById('dock-bar');
 const drydockBtn = document.getElementById('drydock-btn');
+const castoffBtn = document.getElementById('castoff-btn');
 const muteBtn = document.getElementById('mute-btn');
 const shopOverlayEl = document.getElementById('shop-overlay');
 const shopGoldEl = document.getElementById('shop-gold');
@@ -269,6 +271,7 @@ const state = {
   rankIdx: 0,
   upgrades: { hull: 0, cannons: 0, speed: 0 },
   shopOpen: false,
+  docked: false,
   stance: 'LINE', // 'LINE' | 'PROTECT'
   windAngle: THREE.MathUtils.degToRad(35), // Direction wind blows TOWARD (radians, 0 = North/-Z)
   windChangeTimer: 28,
@@ -704,11 +707,14 @@ function buildIslands() {
     z: harborZ,
     dockX,
     dockZ,
+    berthX: harborX,
+    berthZ: harborZ - 26.5, // Right alongside the wooden T-pier!
+    berthYaw: -Math.PI / 2, // Moored neatly broadside parallel to the pier
     dockRadius,
     dockZoneMesh: dockGrp,
     ringMat,
     innerDiscMat,
-    wasInDock: true,
+    canDock: false, // Becomes true once player leaves harbor area so we don't re-dock while casting off
     repairCooldown: 0,
   };
 
@@ -751,6 +757,96 @@ function buildIslands() {
   }
 }
 
+function dockAtPortRoyal() {
+  if (state.docked) return;
+  const h = state.harbor;
+  const p = state.player;
+  if (!h || !p || !p.alive) return;
+
+  state.docked = true;
+  h.canDock = false;
+  p.speed = 0;
+  dockBarEl.classList.remove('hidden');
+
+  // 1. Claim any unclaimed pirate bounties!
+  if (state.unclaimedBounties > 0) {
+    const claimed = state.unclaimedBounties;
+    state.unclaimedBounties = 0;
+    const goldEarned = claimed * 150 + (state.contractComplete ? 200 : 0);
+    const xpEarned = claimed * 35 + (state.contractComplete ? 25 : 0);
+    state.gold += goldEarned;
+    state.xp += xpEarned;
+
+    spawnParticles(new THREE.Vector3(p.x, 3.2, p.z), 16, 0xffe066, [3, 8], [0.55, 1.1], 2.2, [0.45, 0.9]);
+
+    if (state.xp >= 100 && state.rankIdx < SHIP_CLASSES.length - 1) {
+      state.xp -= 100;
+      state.rankIdx += 1;
+      const cls = SHIP_CLASSES[state.rankIdx];
+      swapPlayerToClass(state.rankIdx, true);
+      sfx.playFanfare();
+      showToast(`PROMOTED TO ${cls.rank}! +${goldEarned} GOLD • UNLOCKED ${cls.name}!`, 3600);
+    } else {
+      sfx.playCoins();
+      showToast(`BOUNTY CLAIMED AT PORT ROYAL! +${goldEarned} GOLD`, 2800);
+    }
+
+    if (state.contractComplete) {
+      state.contractComplete = false;
+      state.wave += 1;
+      state.bountyTarget = 2 + state.wave;
+      state.bountySunk = 0;
+      spawnPiratePatrols(state.wave, state.bountyTarget);
+      setTimeout(() => {
+        if (!state.gameOver) {
+          showToast(`NEW CONTRACT: HUNT ${state.bountyTarget} PIRATES ON RADAR`, 2800);
+        }
+      }, 2900);
+    }
+  } else {
+    showToast('MOORED AT PORT ROYAL HARBOR', 1800);
+  }
+
+  // 2. Full fleet repair & escort refit at the docks!
+  const needsRepair = p.hp < p.maxHp || (state.escort && (!state.escort.alive || state.escort.hp < state.escort.maxHp));
+  if (needsRepair) {
+    p.hp = p.maxHp;
+    if (state.escort) {
+      if (!state.escort.alive) {
+        scene.remove(state.escort.root);
+        state.escort = createShip({
+          team: 'ally',
+          modelTemplate: assets.navalSloop,
+          x: h.dockX - 12,
+          z: h.dockZ - 8,
+          yaw: 0,
+          maxHp: 95,
+          maxSpeed: 12.6,
+          turnRate: 1.5,
+          scale: 0.82,
+        });
+      } else {
+        state.escort.hp = state.escort.maxHp;
+      }
+    }
+    spawnParticles(new THREE.Vector3(p.x, 2.2, p.z), 10, 0x58eb85, [2, 5], [0.45, 0.9], 2, [0.4, 0.8]);
+  }
+}
+
+function castOffFromPort() {
+  if (!state.docked) return;
+  state.docked = false;
+  state.shopOpen = false;
+  dockBarEl.classList.add('hidden');
+  shopOverlayEl.classList.add('hidden');
+  if (state.player) {
+    // Point gently out toward open sea (North) and give an initial push off the pier
+    state.player.yaw = 0;
+    state.player.speed = state.player.maxSpeed * 0.45;
+  }
+  showToast('WEIGH ANCHOR — SETTING SAIL!', 1500);
+}
+
 function updateHarborDock(dt) {
   const h = state.harbor;
   const p = state.player;
@@ -761,90 +857,54 @@ function updateHarborDock(dt) {
   // Pulse the glowing dock ring brighter when player has bounties to claim!
   const hasRewards = state.unclaimedBounties > 0;
   const pulse = 0.5 + 0.5 * Math.sin(state.time * (hasRewards ? 4.5 : 2.0));
-  h.ringMat.opacity = hasRewards ? 0.45 + pulse * 0.45 : 0.22 + pulse * 0.16;
+  h.ringMat.opacity = state.docked ? 0.16 : (hasRewards ? 0.45 + pulse * 0.45 : 0.22 + pulse * 0.16);
   h.ringMat.color.setHex(hasRewards ? 0xffd54f : 0x8be2ff);
-  h.innerDiscMat.opacity = hasRewards ? 0.14 + pulse * 0.16 : 0.06;
+  h.innerDiscMat.opacity = state.docked ? 0.04 : (hasRewards ? 0.14 + pulse * 0.16 : 0.06);
   h.innerDiscMat.color.setHex(hasRewards ? 0xffe999 : 0x8be2ff);
-  const sc = hasRewards ? 1.0 + pulse * 0.06 : 1.0;
+  const sc = hasRewards && !state.docked ? 1.0 + pulse * 0.06 : 1.0;
   h.dockZoneMesh.scale.set(sc, 1, sc);
 
   const dist = Math.hypot(p.x - h.dockX, p.z - h.dockZ);
-  const inDock = dist < h.dockRadius + p.radius * 0.55;
 
-  if (inDock) {
-    drydockBtn.classList.remove('hidden');
-    // 1. Claim any unclaimed pirate bounties!
-    if (state.unclaimedBounties > 0) {
-      const claimed = state.unclaimedBounties;
-      state.unclaimedBounties = 0;
-      const goldEarned = claimed * 150 + (state.contractComplete ? 200 : 0);
-      const xpEarned = claimed * 35 + (state.contractComplete ? 25 : 0);
-      state.gold += goldEarned;
-      state.xp += xpEarned;
+  if (state.docked) {
+    // Smoothly glide and settle the ship alongside the wooden pier!
+    const berthOffsetZ = Math.max(0, (p.radius - 4.2) * 0.9); // Keep larger Frigates/SOL clear of the pier edge
+    const targetZ = h.berthZ - berthOffsetZ;
+    p.x = THREE.MathUtils.lerp(p.x, h.berthX, Math.min(1, dt * 3.5));
+    p.z = THREE.MathUtils.lerp(p.z, targetZ, Math.min(1, dt * 3.5));
+    const yawDiff = normalizeAngle(h.berthYaw - p.yaw);
+    p.yaw = normalizeAngle(p.yaw + yawDiff * Math.min(1, dt * 3.2));
+    p.speed = THREE.MathUtils.lerp(p.speed, 0, Math.min(1, dt * 5));
 
-      spawnParticles(new THREE.Vector3(p.x, 3.2, p.z), 16, 0xffe066, [3, 8], [0.55, 1.1], 2.2, [0.45, 0.9]);
-
-      // Check promotion & flagship upgrade right at Port Royal Docks!
-      if (state.xp >= 100 && state.rankIdx < SHIP_CLASSES.length - 1) {
-        state.xp -= 100;
-        state.rankIdx += 1;
-        const cls = SHIP_CLASSES[state.rankIdx];
-        swapPlayerToClass(state.rankIdx, true);
-        sfx.playFanfare();
-        showToast(`PROMOTED TO ${cls.rank}! +${goldEarned} GOLD • UNLOCKED ${cls.name}!`, 3600);
-      } else {
-        sfx.playCoins();
-        showToast(`BOUNTY CLAIMED AT PORT ROYAL! +${goldEarned} GOLD`, 2800);
-      }
-
-      // Issue next bounty contract if current contract was completed!
-      if (state.contractComplete) {
-        state.contractComplete = false;
-        state.wave += 1;
-        state.bountyTarget = 2 + state.wave;
-        state.bountySunk = 0;
-        spawnPiratePatrols(state.wave, state.bountyTarget);
-        setTimeout(() => {
-          if (!state.gameOver) {
-            showToast(`NEW CONTRACT: HUNT ${state.bountyTarget} PIRATES ON RADAR`, 2800);
-          }
-        }, 2900);
-      }
+    // Peaceful gentle bobbing at anchor with furled sails!
+    const waveY = getWaveHeight(p.x, p.z, state.time);
+    p.root.position.set(p.x, waveY * 0.55, p.z);
+    p.root.rotation.y = p.yaw;
+    p.visual.rotation.z = THREE.MathUtils.lerp(p.visual.rotation.z, Math.sin(state.time * 1.6) * 0.03, Math.min(1, dt * 4));
+    p.visual.rotation.x = THREE.MathUtils.lerp(p.visual.rotation.x, Math.cos(state.time * 1.3) * 0.02, Math.min(1, dt * 4));
+    if (p.rudder) p.rudder.rotation.y = THREE.MathUtils.lerp(p.rudder.rotation.y, 0, Math.min(1, dt * 5));
+    if (p.sails) {
+      p.sails.scale.x = THREE.MathUtils.lerp(p.sails.scale.x, 0.95, Math.min(1, dt * 4));
+      p.sails.scale.y = THREE.MathUtils.lerp(p.sails.scale.y, 0.42, Math.min(1, dt * 4));
+      p.sails.scale.z = THREE.MathUtils.lerp(p.sails.scale.z, 0.28, Math.min(1, dt * 4));
     }
-
-    // 2. Harbor repairs & escort refit when docking with damage
-    const needsRepair = p.hp < p.maxHp || (state.escort && (!state.escort.alive || state.escort.hp < state.escort.maxHp));
-    if (needsRepair && h.repairCooldown <= 0) {
-      p.hp = p.maxHp;
-      if (state.escort) {
-        if (!state.escort.alive) {
-          scene.remove(state.escort.root);
-          state.escort = createShip({
-            team: 'ally',
-            modelTemplate: assets.navalSloop,
-            x: h.dockX - 10,
-            z: h.dockZ - 6,
-            yaw: 0,
-            maxHp: 95,
-            maxSpeed: 12.6,
-            turnRate: 1.5,
-            scale: 0.82,
-          });
-        } else {
-          state.escort.hp = state.escort.maxHp;
-        }
-      }
-      spawnParticles(new THREE.Vector3(p.x, 2.2, p.z), 10, 0x58eb85, [2, 5], [0.45, 0.9], 2, [0.4, 0.8]);
-      if (!h.wasInDock) {
-        showToast('PORT ROYAL DRYDOCK • FLEET REPAIRED!', 2000);
-      }
-      h.repairCooldown = 4.0;
+    if (p.flag) p.flag.rotation.y = Math.sin(state.time * 5.0) * 0.16;
+    if (p.arcs) {
+      p.arcs.port.mesh.visible = false;
+      p.arcs.starboard.mesh.visible = false;
     }
-  } else {
-    drydockBtn.classList.add('hidden');
+    return;
   }
 
-  h.wasInDock = inDock;
+  // Re-arm docking once player has sailed cleanly out of the harbor ring
+  if (dist > h.dockRadius + p.radius + 9) {
+    h.canDock = true;
+  }
+
+  // Smoothly dock when returning into the harbor ring!
+  if (h.canDock && dist < h.dockRadius + p.radius * 0.45) {
+    dockAtPortRoyal();
+  }
 }
 
 // ============================================================================
@@ -933,6 +993,7 @@ function startEscortMission() {
 
   state.shopOpen = false;
   shopOverlayEl.classList.add('hidden');
+  castOffFromPort();
   sfx.playFanfare();
   showToast('ESCORT DUTY: MEET MERCHANT CONVOY (BLUE ON RADAR)!', 3200);
 }
@@ -1054,6 +1115,9 @@ function updateJoystickFromClient(clientX, clientY) {
 
 wheelZone.addEventListener('pointerdown', (e) => {
   sfx.unlock();
+  if (state.docked && !state.shopOpen) {
+    castOffFromPort();
+  }
   wheelPointerId = e.pointerId;
   wheelZone.setPointerCapture(e.pointerId);
   input.joyActive = true;
@@ -1080,6 +1144,9 @@ wheelZone.addEventListener('pointercancel', releaseJoystick);
 window.addEventListener('keydown', (e) => {
   sfx.unlock();
   input.keys[e.code] = true;
+  if (state.docked && !state.shopOpen && ['KeyW', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+    castOffFromPort();
+  }
   if (e.code === 'Digit1') triggerSkill('fullsail');
   if (e.code === 'Digit2') triggerSkill('repair');
   if (e.code === 'Digit3') triggerSkill('grapeshot');
@@ -1108,6 +1175,11 @@ drydockBtn.addEventListener('click', () => {
   state.shopOpen = true;
   refreshShopUI();
   shopOverlayEl.classList.remove('hidden');
+});
+
+castoffBtn.addEventListener('click', () => {
+  sfx.unlock();
+  castOffFromPort();
 });
 
 shopCloseBtn.addEventListener('click', () => {
@@ -1328,8 +1400,11 @@ function startWave(waveNum) {
   state.bountySunk = 0;
   state.unclaimedBounties = 0;
   state.contractComplete = false;
+  state.docked = false;
+  dockBarEl.classList.add('hidden');
   state.gameOver = false;
   state.running = true;
+  if (state.harbor) state.harbor.canDock = false;
 
   state.skills.fullsail.cd = 0;
   state.skills.fullsail.active = 0;
@@ -1486,7 +1561,9 @@ function stepShip(ship, dt, desiredTurn, speedMul = 1.0) {
   }
   if (ship.sails) {
     const billow = 0.92 + windFactor * 0.14 + Math.sin(state.time * 3.4 + ship.aiPhase) * 0.04 + (speedMul > 1.2 ? 0.14 : 0);
-    ship.sails.scale.set(1.0, 1.0, billow);
+    ship.sails.scale.x = THREE.MathUtils.lerp(ship.sails.scale.x, 1.0, Math.min(1, dt * 6));
+    ship.sails.scale.y = THREE.MathUtils.lerp(ship.sails.scale.y, 1.0, Math.min(1, dt * 6));
+    ship.sails.scale.z = THREE.MathUtils.lerp(ship.sails.scale.z, billow, Math.min(1, dt * 6));
   }
   if (ship.flag) {
     ship.flag.rotation.y = Math.sin(state.time * 7.5 + ship.aiPhase) * 0.22;
@@ -1529,6 +1606,12 @@ function steerTowardPoint(ship, tx, tz) {
 function updatePlayer(dt) {
   const p = state.player;
   if (!p) return;
+  if (state.docked) return;
+
+  if (p.arcs) {
+    p.arcs.port.mesh.visible = true;
+    p.arcs.starboard.mesh.visible = true;
+  }
 
   let desiredTurn = 0;
   if (input.joyActive && Math.hypot(input.joyX, input.joyY) > 0.12) {
@@ -1856,14 +1939,16 @@ const camTarget = new THREE.Vector3();
 function updateCamera(dt) {
   if (!state.player) return;
   const cls = SHIP_CLASSES[state.rankIdx];
-  // Angled bird's-eye tabletop camera that smoothly zooms out as your flagship grows!
+  // Zoom in gently when moored at Port Royal to show off the docks, fort & lighthouse!
+  const zoomMul = state.docked ? 0.78 : 1.0;
   const desiredPos = new THREE.Vector3(
     state.player.x + 10,
-    cls.camHeight,
-    state.player.z + cls.camDist
+    cls.camHeight * zoomMul,
+    state.player.z + cls.camDist * zoomMul
   );
-  camera.position.lerp(desiredPos, Math.min(1, dt * 4.5));
-  camTarget.lerp(new THREE.Vector3(state.player.x, 1.5, state.player.z - 6), Math.min(1, dt * 6));
+  camera.position.lerp(desiredPos, Math.min(1, dt * 4.0));
+  const lookZ = state.docked ? state.player.z + 4 : state.player.z - 6;
+  camTarget.lerp(new THREE.Vector3(state.player.x, 1.5, lookZ), Math.min(1, dt * 5.0));
   camera.lookAt(camTarget);
 
   // Keep directional sun shadow frustum centered on player

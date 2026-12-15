@@ -58,9 +58,15 @@
         <button id="mute-btn" class="mute-btn" type="button" title="Toggle Sound">🔊</button>
       </div>
 
-      <!-- HARBOR RETURN PROMPT / DRYDOCK BUTTON -->
+      <!-- HARBOR RETURN PROMPT / DOCKED BAR -->
       <div id="harbor-prompt" class="harbor-prompt hidden">⚓ RETURN TO PORT ROYAL TO CLAIM REWARD</div>
-      <button id="drydock-btn" class="drydock-btn hidden" type="button">⚓ PORT ROYAL DRYDOCK</button>
+      <div id="dock-bar" class="dock-bar hidden">
+        <div class="dock-status">⚓ MOORED AT PORT ROYAL</div>
+        <div class="dock-actions">
+          <button id="drydock-btn" class="dock-action-btn dock-shop-btn" type="button">🛠 DRYDOCK</button>
+          <button id="castoff-btn" class="dock-action-btn dock-sail-btn" type="button">⛵ SET SAIL</button>
+        </div>
+      </div>
 
       <!-- NAUTICAL RADAR MINIMAP -->
       <div class="radar-wrap" title="Sea Chart">
